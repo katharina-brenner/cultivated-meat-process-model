@@ -55,6 +55,10 @@ const controls = {
   timeSlider: document.getElementById("timeSlider"),
 };
 
+const defaultInputs = Object.fromEntries(Object.entries(controls)
+  .filter(([id]) => id !== "timeSlider")
+  .map(([id, control]) => [id, Number(control.defaultValue)]));
+
 const outputs = {
   finalVolume: document.getElementById("finalVolumeOut"),
   peakVcd: document.getElementById("peakVcdOut"),
@@ -97,34 +101,19 @@ let activeView = "plant";
 let selectedStepKey = "production";
 let selectedDetail = { type: "device", key: "br102" };
 
-const pythonBaseline = {
+const mainReference = {
   mediaKg: 19907.5903,
   sterileVolumeL: 18000,
   heatVolumeL: 2000,
   biomassKg: 1990,
-  depletedMediumKg: 15930,
-  impuritiesKg: 1000,
   washedKg: 2100.5555555555557,
   packagedKg: paperReportedProduct.packagedKg,
-  packUnits: paperReportedProduct.entities,
-  containerKg: paperReportedProduct.entities * 0.01,
-  oxygenKg: 995,
-  co2Kg: 1990,
   processCompleteH: 736.26,
   processCompleteH5050: 736.92,
-  localProcessCompleteH: 616.5,
   seedAgitationKwh: 213.36,
   productionAgitationKwh: 1162.8,
-  mediaHeatSterilizationKwh: 223.1466666666666,
-  awsKg: 2001.07,
-  cwsKg: 3842.06,
-  swsKg: 1000.01,
-  chilledWaterKg: 163111.91,
-  steamKg: 42.72,
-  syntheticAirKg: 11506.78,
-  massBalanceDifferenceKg: 1982.5903,
 };
-const paperFillFactor = paperReportedProduct.filledBulkKg / pythonBaseline.washedKg;
+const paperFillFactor = paperReportedProduct.filledBulkKg / mainReference.washedKg;
 
 const presetConfig = {
   main: {
@@ -136,11 +125,11 @@ const presetConfig = {
     values: { finalVolume: 20000, sterileFraction: 50, doublingTime: 20, stageDuration: 120, peakVcd: 50000000 },
   },
   local: {
-    title: "Local scale variation",
+    title: "Local volume · full sequence",
     values: { finalVolume: 2000, sterileFraction: 90, doublingTime: 20, stageDuration: 120, peakVcd: 50000000 },
   },
   str: {
-    title: "STR-only expansion",
+    title: "STR train · full sequence",
     values: { finalVolume: 20000, sterileFraction: 90, doublingTime: 20, stageDuration: 120, peakVcd: 50000000 },
   },
 };
@@ -236,9 +225,9 @@ function processStepCatalog(sim) {
       detail: `${fmt(sim.medium.sterileVolumeL)} L sterile filtration, ${fmt(sim.medium.heatVolumeL)} L heat sterilization`,
       value: fmtKg(sim.medium.mediumKg),
       color: "var(--blue)",
-      inputs: { water_kg: sim.medium.waterKg, amino_acids_kg: sim.medium.components.aminoAcids, glucose_kg: sim.medium.components.glucose, proteins_kg: sim.medium.components.proteins },
-      outputs: { medium_kg: sim.medium.mediumKg, filter_impurities_kg: sim.medium.impurityChallengeKg },
-      utilities: { steam_kg: sim.utility.steamKg, chilled_water_kg: sim.utility.chilledWaterKg },
+      inputs: { water_kg: sim.medium.waterKg, ...Object.fromEntries(Object.entries(sim.medium.components).map(([name, kg]) => [`${name}_kg`, kg])) },
+      outputs: { medium_kg: sim.medium.mediumKg },
+      utilities: { estimated_steam_kg: sim.utility.estimatedSteamKg, storage_cooling_kwh: sim.energy.storageCoolKwh },
       equations: [
         `component_kg = concentration_g_L * ${fmt(sim.params.finalVolumeL)} L / 1000`,
         `${fmt(sim.medium.waterKg, 1)} Water + ${fmt(sim.medium.solidsKg, 1)} Solids -> ${fmt(sim.medium.mediumKg, 1)} Medium`,
@@ -247,8 +236,7 @@ function processStepCatalog(sim) {
         `Q_storage = ${fmt(sim.medium.mediumKg, 1)} kg * 4.184 * (mixed_temperature - 4) / 3600`,
         `sterile_filter_feed = final_volume * sterile_fraction = ${fmt(sim.medium.sterileVolumeL)} L`,
         `heat_sterilizer_feed = final_volume * (1 - sterile_fraction) = ${fmt(sim.medium.heatVolumeL)} L`,
-        `IGF-1 + heat -> denatured_growth_factor_impurity`,
-        `protein + heat -> denatured_protein_impurity`,
+        `Illustrative filter challenge is tracked separately from prepared medium.`,
         `impurity_challenge = 0.001 * heat_sensitive_components = ${fmt(sim.medium.impurityChallengeKg, 3)} kg`,
         `filter_1_removal = 0.8 * impurity_challenge = ${fmt(sim.medium.firstFilterRemovedKg, 3)} kg`,
         `filter_2_removal = 0.2 * impurity_challenge = ${fmt(sim.medium.secondFilterRemovedKg, 3)} kg`,
@@ -257,24 +245,23 @@ function processStepCatalog(sim) {
     {
       key: "seed",
       icon: "seed",
-      badge: "P-8..12",
+      badge: "Seed",
       title: "Seed train",
-      unit: "SFR-101, SFR-102, RBS-101, RBS-102, BR-101",
+      unit: sim.stages.slice(0, -1).map(stage => stage.id).join(", "),
       detail: `${sim.stages.length - 1} expansion stages, ${fmt(sim.params.stageDurationH)} h each`,
       value: scientific(seedFinal.endCells),
       color: "var(--green)",
       inputs: { inoculum_cells: sim.stages[0].startCells, medium_L: sim.stages.slice(0, -1).reduce((sum, stage) => sum + stage.mediumAdditionL, 0) },
       outputs: { seed_cells: seedFinal.endCells },
-      utilities: { agitation_kwh: sim.energy.seedAgitationKwh, synthetic_air_kg: sim.utility.syntheticAirKg },
+      utilities: { agitation_kwh: sim.energy.seedAgitationKwh },
       equations: [
         `N = log2(end_cells / start_cells)`,
         `end_cells = min(target_cells, start_cells * 2^(duration / doubling_time))`,
         `medium_addition_L = working_volume_L - previous_stage_volume_L`,
         `agitation_kWh = power_kW * ${fmt(sim.params.stageDurationH)} h`,
-        `power_kW = specific_power_kW_m3 * working_volume_m3`,
+        `Agitation uses tabulated vessel power when available, otherwise specific power times volume.`,
         `seed_biomass_kg = seed_cells * cell_mass_kg * viability`,
         `medium_warming_kWh = medium_addition_kg * 4.184 * (37 - 4) / 3600`,
-        `cell + medium_components + O2 -> 2 cell + CO2 + depleted_medium`,
       ],
     },
     {
@@ -282,23 +269,20 @@ function processStepCatalog(sim) {
       icon: "productionReactor",
       badge: sim.finalStage.id,
       title: "Production STR",
-      unit: "Final stirred-tank reactor",
+      unit: "Final reactor · cumulative culture inventory",
       detail: `${fmt(sim.params.finalVolumeL)} L, ${scientific(sim.achievedDensity)} cells/mL achieved`,
       value: fmtKg(sim.reaction.biomassKg),
       color: "var(--blue)",
-      inputs: { seed_cells: seedFinal.endCells, medium_L: sim.finalStage.mediumAdditionL, oxygen_kg: sim.reaction.oxygenKg },
-      outputs: { biomass_kg: sim.reaction.biomassKg, depleted_medium_kg: sim.reaction.depletedMediumKg, impurities_kg: sim.reaction.impuritiesKg, co2_kg: sim.reaction.co2Kg },
-      utilities: { agitation_kwh: sim.energy.productionAgitationKwh, cooling_kwh: sim.energy.productionAgitationKwh },
+      inputs: { seed_cells: seedFinal.endCells, prepared_medium_kg: sim.medium.mediumKg, oxygen_kg: sim.reaction.oxygenKg },
+      outputs: { biomass_kg: sim.reaction.biomassKg, remaining_broth_liquid_kg: sim.reaction.depletedMediumKg, impurities_kg: sim.reaction.impuritiesKg, co2_kg: sim.reaction.co2Kg },
+      utilities: { agitation_kwh: sim.energy.productionAgitationKwh },
       equations: [
-        `100 Medium + 5 O2 -> 5 Impurities + 10 Biomass + 10 CO2 + 80 Depleted Medium`,
-        `C6H12O6 + 6 O2 -> 6 CO2 + 6 H2O`,
-        `amino_acids + glucose + salts + growth_factors + O2 -> biomass + CO2 + depleted_medium`,
         `biomass_kg = cells * cell_mass_kg * viability`,
         `oxygen_kg = 0.5 * biomass_kg`,
         `CO2_kg = biomass_kg`,
-        `impurities_kg = biomass_kg * 1000 / 1990 = ${fmt(sim.reaction.impuritiesKg, 1)} kg`,
-        `depleted_medium_kg = biomass_kg * 15930 / 1990 = ${fmt(sim.reaction.depletedMediumKg, 1)} kg`,
-        `broth_kg = biomass + depleted_medium + impurities = ${fmt(sim.reaction.cultureMassKg, 1)} kg`,
+        `impurities_kg = 0.5 * biomass_kg = ${fmtKg(sim.reaction.impuritiesKg)}`,
+        `remaining_liquid = prepared_medium + oxygen - CO2 - biomass - impurities = ${fmtKg(sim.reaction.depletedMediumKg)}`,
+        `broth_kg = biomass + remaining_liquid + impurities = ${fmtKg(sim.reaction.cultureMassKg)}`,
         `production_agitation_kWh = ${fmt(sim.finalStage.powerKw, 2)} kW * ${fmt(sim.params.stageDurationH)} h = ${fmt(sim.energy.productionAgitationKwh, 1)} kWh`,
       ],
     },
@@ -312,17 +296,17 @@ function processStepCatalog(sim) {
       value: fmtKg(sim.downstream.productMassAfterCentrifuge),
       color: "var(--green)",
       inputs: { culture_broth_kg: sim.reaction.cultureMassKg },
-      outputs: { product_stream_kg: sim.downstream.productMassAfterCentrifuge, depleted_medium_waste_kg: sim.downstream.depletedWasteKg },
-      utilities: { centrifuge_cooling_kwh: sim.energy.centrifugeCoolKwh, power_heat_dissipation_fraction: 0.25 },
+      outputs: { product_stream_kg: sim.downstream.productMassAfterCentrifuge, clarified_liquid_kg: sim.downstream.depletedWasteKg, captured_solids_kg: sim.downstream.capturedSolidsKg },
+      utilities: { centrifuge_cooling_kwh: sim.energy.centrifugeCoolKwh, broth_cooling_kwh: sim.energy.downstreamInitialCoolKwh },
       equations: [
         `product_biomass = biomass * recovery`,
-        `product_mass = product_biomass / 0.3839`,
         `product_impurity = impurities * 0.05`,
-        `product_depleted_medium = product_mass - product_biomass - product_impurity`,
-        `waste_depleted_medium = depleted_medium - product_depleted_medium`,
-        `centrifuge_waste = culture_broth - product_mass`,
-        `Q_cool = mass_kg * 4.184 * (15 - 25) / 3600`,
-        `mechanical_heat_removed = centrifuge_power * 0.25`,
+        `product_liquid = min(remaining_liquid, max(0, product_biomass / 0.3839 - product_biomass - product_impurity))`,
+        `product_mass = product_biomass + product_impurity + product_liquid`,
+        `captured_solids = biomass - product_biomass + impurities - product_impurity`,
+        `clarified_liquid = remaining_liquid - product_liquid`,
+        `mixed_reject = captured_solids + clarified_liquid`,
+        `Q_cool = product_mass_kg * 4.184 * (25 - 15) / 3600`,
       ],
     },
     {
@@ -331,18 +315,18 @@ function processStepCatalog(sim) {
       badge: "P-21",
       title: "Washing",
       unit: "WSH-101 buffer wash",
-      detail: `${fmt(sim.params.bufferVolumeL)} L buffer removes depleted medium and impurities`,
+      detail: `${fmt(sim.params.bufferVolumeL)} L buffer · ${fmt(sim.downstream.actualWashBiomassFraction * 100, 2)}% biomass after washing`,
       value: fmtKg(sim.downstream.washedProductKg),
       color: "var(--amber)",
       inputs: { centrifuge_product_kg: sim.downstream.productMassAfterCentrifuge, buffer_solution_kg: sim.params.bufferVolumeL },
       outputs: { washed_biomass_product_kg: sim.downstream.washedProductKg, wash_waste_kg: sim.downstream.washWasteKg },
       utilities: { thermal_mixing_kwh: sim.energy.washThermalKwh },
       equations: [
-        `100% depleted medium and impurities are routed to S-154 wash waste`,
-        `buffer_retained = biomass * (1 - biomass_fraction) / biomass_fraction`,
+        `Entrained liquid and impurities remaining in concentrate go to S-154 wash waste`,
+        `buffer_retained = min(buffer_in, recovered_biomass * (1 - target_fraction) / target_fraction)`,
         `washed_product = product_biomass + retained_buffer`,
-        `wash_waste = product_depleted + product_impurities + buffer_in - retained_buffer`,
-        `buffer_solution -> retained_buffer + wash_waste`,
+        `wash_waste = product_liquid + product_impurity + buffer_in - retained_buffer`,
+        `buffer_in = retained_buffer + discarded_buffer`,
         `residual_impurities_after_wash = 0 kg in current simplified model`,
         `Q_mix = buffer_kg * 4.184 * (10.8 - 4) / 3600`,
       ],
@@ -358,12 +342,11 @@ function processStepCatalog(sim) {
       color: "var(--amber)",
       inputs: { washed_product_kg: sim.downstream.washedProductKg },
       outputs: { extruded_product_kg: sim.downstream.washedProductKg },
-      utilities: { coolant_inlet_C: -4, coolant_outlet_C: -3, cooling_kwh: sim.energy.extrusionCoolKwh },
+      utilities: { cooling_kwh: sim.energy.extrusionCoolKwh },
       equations: [
-        `Q_extrusion = product_kg * 4.184 * (4 - 10.8) / 3600`,
+        `Q_extrusion = product_kg * 4.184 * (10.8 - 4) / 3600`,
         `extruded_product_kg = washed_product_kg`,
         `thermal_load_removed = ${fmt(sim.energy.extrusionCoolKwh, 2)} kWh`,
-        `coolant_sensible_heat = coolant_kg * 4.184 * (-3 - -4) / 3600`,
         `additives = 0 kg in current paper model`,
       ],
     },
@@ -374,10 +357,10 @@ function processStepCatalog(sim) {
       title: "Packaging",
       unit: "FL-101 filling",
       detail: "1 kg product with 10 g container mass",
-      value: `${fmt(sim.downstream.packageUnits, 0)} packs`,
+      value: `${formatValue(sim.downstream.packageUnits)} pack equiv.`,
       color: "var(--blue)",
-      inputs: { washed_product_kg: sim.downstream.washedProductKg, filled_bulk_product_kg: sim.downstream.filledBulkProductKg, container_kg: sim.downstream.containerKg },
-      outputs: { packaged_product_kg: sim.downstream.packagedKg },
+      inputs: { washed_product_kg: sim.downstream.washedProductKg, container_kg: sim.downstream.containerKg },
+      outputs: { packaged_product_kg: sim.downstream.packagedKg, filling_residual_kg: sim.downstream.fillingResidualKg },
       utilities: { packaging_entities: sim.downstream.packageUnits, paper_fill_factor: sim.downstream.paperFillFactor },
       equations: [
         `filled_bulk_product_kg = washed_product_kg * paper_fill_factor = ${fmtKg(sim.downstream.filledBulkProductKg)}`,
@@ -385,8 +368,8 @@ function processStepCatalog(sim) {
         `entities = filled_bulk_product_kg / 1 kg`,
         `container_kg = entities * 0.01 kg`,
         `packaged_mass = filled_bulk_product + container_mass`,
-        `product_yield = packaged_product_kg / medium_kg`,
-        `net_mass_out = packaged_product + wastes + CO2`,
+        `packaged_ratio = packaged_product_kg / (medium_kg + buffer_kg)`,
+        `filling_residual = washed_product - filled_bulk_product`,
         `DS-102 paper reference = 2,091.69 entities and 2,112.61 kg/batch`,
       ],
     },
@@ -396,16 +379,16 @@ function processStepCatalog(sim) {
       badge: "T-Σ",
       title: "Batch closeout",
       unit: "paper timing reconciliation",
-      detail: `${fmt(sim.timing.closeoutH, 2)} h release, transfer lag and plant closeout allowance`,
+      detail: `${fmt(sim.timing.closeoutH, 2)} h reference timing allowance`,
       value: `${fmt(sim.timing.closeoutH, 2)} h`,
       color: "var(--cyan)",
       inputs: { modeled_process_time_h: sim.timing.modeledH },
-      outputs: { reported_process_time_h: sim.totalTimeH },
+      outputs: { modeled_process_time_with_allowance_h: sim.totalTimeH },
       utilities: {},
       equations: [
         `process_time = media_prep + seed_train + production + DSP + closeout`,
         `${fmt(sim.totalTimeH, 2)} h = ${fmt(sim.timing.mediaPrepH, 2)} + ${fmt(sim.timing.seedTrainH, 2)} + ${fmt(sim.timing.productionH, 2)} + ${fmt(sim.timing.downstreamH, 2)} + ${fmt(sim.timing.closeoutH, 2)}`,
-        `closeout_h = reported_paper_time_h - explicitly_scheduled_operations_h`,
+        `closeout_h = reference_endpoint_h - nominal_reference_operations_h`,
         `explicitly_scheduled_operations_h = ${fmt(sim.timing.modeledH, 2)} h`,
       ],
     }] : []),
@@ -414,20 +397,20 @@ function processStepCatalog(sim) {
       icon: "wasteTank",
       badge: "S-154",
       title: "Waste streams",
-      unit: "S-156 depleted medium, S-154 wash waste",
-      detail: "Depleted medium, impurities, buffer and filtration losses",
-      value: fmtKg(sim.downstream.depletedWasteKg + sim.downstream.washWasteKg),
+      unit: "Clarified liquid S-156, captured solids and wash waste S-154",
+      detail: "Mixed reject split into solids and clarified liquid, plus separate wash waste",
+      value: fmtKg(sim.downstream.centrifugeWasteKg + sim.downstream.washWasteKg),
       color: "var(--red)",
       waste: true,
-      inputs: { depleted_medium_waste_kg: sim.downstream.depletedWasteKg, wash_waste_kg: sim.downstream.washWasteKg },
-      outputs: { total_waste_kg: sim.downstream.depletedWasteKg + sim.downstream.washWasteKg },
+      inputs: { clarified_liquid_kg: sim.downstream.depletedWasteKg, captured_solids_kg: sim.downstream.capturedSolidsKg, wash_waste_kg: sim.downstream.washWasteKg },
+      outputs: { total_waste_kg: sim.downstream.centrifugeWasteKg + sim.downstream.washWasteKg },
       utilities: {},
       equations: [
-        `total_waste = depleted_medium_waste + wash_waste`,
-        `wash_waste = product_depleted + product_impurities + buffer_in - retained_buffer`,
+        `total_waste = clarified_liquid + captured_solids + wash_waste`,
+        `wash_waste = product_liquid + product_impurity + buffer_in - retained_buffer`,
         `carbon_offgas = CO2_kg = ${fmt(sim.reaction.co2Kg, 1)} kg`,
-        `solid_liquid_waste = ${fmt(sim.downstream.depletedWasteKg, 1)} kg + ${fmt(sim.downstream.washWasteKg, 1)} kg`,
-        `mass_balance_gap = inputs - outputs; inspect JSON export for stream-level accounting`,
+        `solid_liquid_waste = ${fmtKg(sim.downstream.centrifugeWasteKg + sim.downstream.washWasteKg)}`,
+        `overall_residual_kg = inputs - outputs = ${fmt(sim.massBalance.residualKg, 8)}`,
       ],
     },
   ];
@@ -441,13 +424,16 @@ function bounded(value, min = 0, max = 1) {
   return Math.min(max, Math.max(min, value));
 }
 
+const formatters = new Map();
 function fmt(value, digits = 0) {
-  return new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: digits,
-  }).format(value);
+  if (!formatters.has(digits)) {
+    formatters.set(digits, new Intl.NumberFormat("en-US", { maximumFractionDigits: digits }));
+  }
+  return formatters.get(digits).format(value);
 }
 
 function fmtKg(value) {
+  if (value !== 0 && Math.abs(value) < 0.1) return `${scientific(value)} kg`;
   if (Math.abs(value) >= 1000) return `${fmt(value, 0)} kg`;
   return `${fmt(value, 1)} kg`;
 }
@@ -462,6 +448,22 @@ function sensibleHeatKwh(massKg, fromC, toC) {
 
 function kgFromGL(concentrationGL, volumeL) {
   return (concentrationGL * volumeL) / 1000;
+}
+
+function presetInputs(key) {
+  return { ...defaultInputs, ...presetConfig[key].values };
+}
+
+// Only train topology depends on the selected mode. Preset labels follow all current values.
+function matchingPreset() {
+  const keys = currentPreset === "str" ? ["str"] : ["main", "heat", "local"];
+  return keys.find(key => Object.entries(presetInputs(key))
+    .every(([id, value]) => Number(controls[id].value) === value)) || null;
+}
+
+function scenarioTitle(sim) {
+  if (sim.params.preset) return presetConfig[sim.params.preset].title;
+  return sim.params.topology === "str" ? "Custom STR train · full sequence" : "Custom standard train";
 }
 
 function readParams() {
@@ -480,7 +482,8 @@ function readParams() {
     recovery: n(controls.recovery.value) / 100,
     washBiomassFraction: n(controls.washFraction.value) / 100,
     bufferVolumeL: n(controls.bufferVolume.value),
-    preset: currentPreset,
+    preset: matchingPreset(),
+    topology: currentPreset === "str" ? "str" : "standard",
   };
 }
 
@@ -493,7 +496,7 @@ function updateOutputs(p) {
   outputs.viability.textContent = `${fmt(p.viability * 100, 1)}%`;
   outputs.sterileFraction.textContent = `${fmt(p.sterileFraction * 100)}%`;
   outputs.glucose.textContent = `${fmt(p.glucoseGL, 2)} g/L`;
-  outputs.aminoAcids.textContent = `${fmt(p.aminoGL, 2)} g/L`;
+  outputs.aminoAcids.textContent = `${fmt(p.aminoGL, 6)} g/L`;
   outputs.proteins.textContent = `${fmt(p.proteinGL, 2)} g/L`;
   outputs.recovery.textContent = `${fmt(p.recovery * 100, 1)}%`;
   outputs.washFraction.textContent = `${fmt(p.washBiomassFraction * 100)}%`;
@@ -514,14 +517,14 @@ function buildStages(p) {
     { id: "BR-103", name: "Seed STR", type: "STR", volumeL: 200, density: 1e7, specificPower: 0.5, coolantKgH: 7.5 },
     { id: "BR-104", name: "Seed STR", type: "STR", volumeL: 2000, density: 1e7, specificPower: 0.5, coolantKgH: 77.12 },
   ];
-  const seedTargets = p.preset === "str" ? strOnlyTargets : defaultSeedTargets;
+  const seedTargets = p.topology === "str" ? strOnlyTargets : defaultSeedTargets;
 
   const stages = seedTargets
     .filter((stage) => stage.volumeL < p.finalVolumeL * 0.999)
     .map((stage) => ({ ...stage, isFinal: false }));
 
   stages.push({
-    id: p.preset === "str" ? "BR-105" : p.finalVolumeL === 20000 ? "BR-102" : "BR-Final",
+    id: p.topology === "str" ? "BR-105" : p.finalVolumeL === 20000 ? "BR-102" : "BR-Final",
     name: "Production STR",
     type: "STR",
     volumeL: p.finalVolumeL,
@@ -533,7 +536,9 @@ function buildStages(p) {
   });
 
   let startCells = 2e7;
-  let previousVolume = 0.002;
+  // Table 6 fixes the STR inoculum volume. The common initial count is an interactive assumption.
+  let previousVolume = p.topology === "str" ? 0.2 : 0.002;
+  const transferRateLh = p.finalVolumeL === 2000 ? 400 : 4000;
   let cumulativeTime = mediaPrepDuration(p);
   return stages.map((stage) => {
     const targetCells = stage.volumeL * 1000 * stage.density;
@@ -558,7 +563,7 @@ function buildStages(p) {
       agitationKwh: powerKw * p.stageDurationH,
       mediumWarmKwh: Math.abs(sensibleHeatKwh(mediumAdditionL, 4, 37)),
       transferOut: stage.isFinal
-        ? { flowLh: 4000, durationH: stage.volumeL / 4000 }
+        ? { flowLh: transferRateLh, durationH: stage.volumeL / transferRateLh, scheduled: false }
         : { flowLmin: stage.volumeL, durationMin: 1 },
     };
     startCells = endCells;
@@ -578,17 +583,11 @@ function downstreamDurationH() {
 }
 
 function referenceCloseoutDurationH(p) {
-  const downstreamH = downstreamDurationH();
-  if (currentPreset === "local") {
-    return Math.max(pythonBaseline.localProcessCompleteH - (mediaPrepDuration({ sterileFraction: 0.9 }) + 5 * 120 + downstreamH), 0);
-  }
-  if (currentPreset === "heat" || Math.abs(p.sterileFraction - 0.5) < 0.005) {
-    return Math.max(pythonBaseline.processCompleteH5050 - (mediaPrepDuration({ sterileFraction: 0.5 }) + 6 * 120 + downstreamH), 0);
-  }
-  if (currentPreset === "main") {
-    return Math.max(pythonBaseline.processCompleteH - (mediaPrepDuration({ sterileFraction: 0.9 }) + 6 * 120 + downstreamH), 0);
-  }
-  return 0;
+  // Preserve the two reported full-sequence endpoints. This is a timing allowance,
+  // not a separately measured transfer or a function of the last clicked preset.
+  const endpoint = p.sterileFraction === 0.5 ? mainReference.processCompleteH5050 : mainReference.processCompleteH;
+  const split = p.sterileFraction === 0.5 ? 0.5 : 0.9;
+  return endpoint - mediaPrepDuration({ sterileFraction: split }) - 6 * 120 - downstreamDurationH();
 }
 
 function timingBreakdown(p, stages, totalTimeH) {
@@ -637,16 +636,34 @@ function timingBreakdown(p, stages, totalTimeH) {
   };
 }
 
-function paperUtilityDemands(p) {
-  const scale = p.finalVolumeL / 20000;
-  const steam = (currentPreset === "heat" || Math.abs(p.sterileFraction - 0.5) < 0.005) ? 216.53 : pythonBaseline.steamKg;
+// Decoding, Table 8. Display only alongside matching cases. The local
+// reference ends at cooled bulk, while this app also illustrates filling.
+const table8 = {
+  main: { steamKg: 42.72, chilledWaterKg: 163111.91, coolingWaterKg: 410.23, processWaterKg: 58778.74,
+    awsKg: 2001.07, cwsKg: 3842.06, swsKg: 1000.01 },
+  heat: { steamKg: 216.53, chilledWaterKg: 163111.70, coolingWaterKg: 2078.01, processWaterKg: 60514.80,
+    awsKg: 2063.92, cwsKg: 4063.10, swsKg: 1031.42 },
+  local: { steamKg: 4.27, chilledWaterKg: 30750.46, coolingWaterKg: 41.02, processWaterKg: 15236.23,
+    awsKg: 826.94, cwsKg: 1003.20, swsKg: 413.25 },
+};
+
+const modelScope = [
+  "Capped growth is an interactive extension. Counts are total cells. Viability is applied once to calculate wet biomass.",
+  "Remaining broth liquid includes any unconverted medium. The model does not resolve uptake, inoculum mass or nutrient limitations.",
+  "Prepared medium and wash buffer are separate inputs. Filter challenge is an illustrative tracer outside the prepared-medium ledger.",
+  "Filling residual reconciles the reported bulk mass. Its disposition is unknown.",
+  "Selected duties include preparation, agitation and downstream heat loads. Stage warming is separate. Cooling equivalents assume a 5 K temperature rise and are not water consumption.",
+  "The timeline allocates gases by cell count and cooling by duty. Adjacent steps share boundary timestamps. Transfer metadata is outside the nominal schedule.",
+  "Local and STR variants run the full illustrative sequence. Decoding ends those scenarios at cooled bulk and expansion, respectively.",
+];
+
+function massLedger(inputsKg, outputsKg, cultureMassKg) {
+  const total = obj => Object.values(obj).reduce((a, b) => a + b, 0);
+  const inputKg = total(inputsKg);
+  const outputKg = total(outputsKg);
   return {
-    steamKg: steam * scale,
-    chilledWaterKg: pythonBaseline.chilledWaterKg * scale,
-    syntheticAirKg: pythonBaseline.syntheticAirKg * scale,
-    awsKg: pythonBaseline.awsKg * scale,
-    cwsKg: pythonBaseline.cwsKg * scale,
-    swsKg: pythonBaseline.swsKg * scale,
+    inputsKg, outputsKg, inputKg, outputKg, residualKg: inputKg - outputKg,
+    cultureResidualKg: inputsKg.medium + inputsKg.oxygen - cultureMassKg - outputsKg.co2,
   };
 }
 
@@ -657,7 +674,6 @@ function simulate() {
   const finalStage = stages[stages.length - 1];
   const achievedDensity = finalStage.endCells / (p.finalVolumeL * 1000);
   const biomassKg = finalStage.endCells * p.cellMassKg * p.viability;
-  const biomassScale = biomassKg / 1990;
 
   const components = {
     aminoAcids: kgFromGL(p.aminoGL, p.finalVolumeL),
@@ -682,26 +698,46 @@ function simulate() {
   const storageCoolKwh = Math.abs(sensibleHeatKwh(mediumKg, mixedTemperatureC, 4));
   const mediaPrepKwh = mediaHeatKwh + mediaCoolKwh + storageCoolKwh;
 
-  const impuritiesKg = biomassKg * (1000 / 1990);
-  const depletedMediumKg = biomassKg * (15930 / 1990);
-  const cultureMassKg = biomassKg + depletedMediumKg + impuritiesKg;
+  // Use the gas and impurity ratios of Reaction 2, but retain the interactive
+  // biomass result. The inventory residual is liquid, not measured depletion.
   const oxygenKg = biomassKg * 0.5;
   const co2Kg = biomassKg;
+  const impuritiesKg = biomassKg * 0.5;
+  const depletedMediumKg = mediumKg + oxygenKg - co2Kg - biomassKg - impuritiesKg;
+  const cultureMassKg = biomassKg + depletedMediumKg + impuritiesKg;
+  const referenceYieldExceeded = biomassKg > 0.1 * mediumKg + 1e-9;
+  const warnings = [];
+  if (referenceYieldExceeded) warnings.push("Biomass exceeds the 10% medium yield in Decoding. Treat this case as an extrapolation.");
 
   const productBiomassKg = biomassKg * p.recovery;
   const productImpurityKg = impuritiesKg * 0.05;
-  const productMassAfterCentrifuge = productBiomassKg / 0.3839;
-  const productDepletedKg = Math.max(productMassAfterCentrifuge - productBiomassKg - productImpurityKg, 0);
-  const depletedWasteKg = Math.max(depletedMediumKg - productDepletedKg, 0);
-  const centrifugeWasteKg = Math.max(cultureMassKg - productMassAfterCentrifuge, 0);
-  const retainedBufferKg = productBiomassKg * (1 - p.washBiomassFraction) / p.washBiomassFraction;
+  const requestedLiquidKg = Math.max(0, productBiomassKg / 0.3839 - productBiomassKg - productImpurityKg);
+  const productDepletedKg = Math.min(requestedLiquidKg, depletedMediumKg);
+  if (requestedLiquidKg > depletedMediumKg) warnings.push("Available broth liquid limits the centrifuge product. The 38.39% biomass target is unmet.");
+  const productMassAfterCentrifuge = productBiomassKg + productImpurityKg + productDepletedKg;
+  const depletedWasteKg = depletedMediumKg - productDepletedKg;
+  const capturedSolidsKg = biomassKg - productBiomassKg + impuritiesKg - productImpurityKg;
+  const centrifugeWasteKg = depletedWasteKg + capturedSolidsKg;
+  const requiredBufferKg = productBiomassKg * (1 - p.washBiomassFraction) / p.washBiomassFraction;
+  const retainedBufferKg = Math.min(p.bufferVolumeL, requiredBufferKg);
+  const discardedBufferKg = p.bufferVolumeL - retainedBufferKg;
   const washedProductKg = productBiomassKg + retainedBufferKg;
-  const washWasteKg = productDepletedKg + productImpurityKg + p.bufferVolumeL - retainedBufferKg;
+  const actualWashBiomassFraction = productBiomassKg / washedProductKg;
+  if (requiredBufferKg > p.bufferVolumeL) warnings.push(`Buffer supply limits washing. Actual biomass fraction is ${fmt(actualWashBiomassFraction * 100, 2)}%.`);
+  const washWasteKg = productDepletedKg + productImpurityKg + discardedBufferKg;
   const filledBulkProductKg = washedProductKg * paperFillFactor;
   const packageUnits = filledBulkProductKg;
   const containerKg = packageUnits * 0.01;
   const packagedKg = filledBulkProductKg + containerKg;
   const fillingCalibrationKg = filledBulkProductKg - washedProductKg;
+
+  const fillingResidualKg = washedProductKg - filledBulkProductKg;
+  const massBalance = massLedger(
+    { medium: mediumKg, oxygen: oxygenKg, buffer: p.bufferVolumeL, containers: containerKg },
+    { packaged: packagedKg, clarifiedLiquid: depletedWasteKg, capturedSolids: capturedSolidsKg,
+      washWaste: washWasteKg, co2: co2Kg, fillingResidual: fillingResidualKg },
+    cultureMassKg,
+  );
 
   const seedAgitationKwh = stages.slice(0, -1).reduce((sum, stage) => sum + stage.agitationKwh, 0);
   const productionAgitationKwh = finalStage.agitationKwh;
@@ -714,7 +750,11 @@ function simulate() {
   const kineticTotalTimeH = finalStage.endTimeH + downstreamTimeH;
   const totalTimeH = kineticTotalTimeH + referenceCloseoutDurationH(p);
   const timing = timingBreakdown(p, stages, totalTimeH);
-  const reportedUtilities = paperUtilityDemands(p);
+  const utility = {
+    estimatedSteamKg: mediaHeatKwh * 3600 / 2110,
+    estimatedCoolingWaterKg: coolingEquivalentKg(mediaCoolKwh),
+    estimatedChilledWaterKg: coolingEquivalentKg(storageCoolKwh + downstreamInitialCoolKwh + centrifugeCoolKwh + extrusionCoolKwh),
+  };
 
   const timeline = buildTimeline(stages, {
     mediaPrepKwh,
@@ -730,17 +770,15 @@ function simulate() {
     mediumKg,
     oxygenKg,
     co2Kg,
-    bufferKg: p.bufferVolumeL,
-    utilityWaterKg:
-      (reportedUtilities.chilledWaterKg || 0) +
-      (reportedUtilities.cwsKg || 0) +
-      (reportedUtilities.awsKg || 0) +
-      (reportedUtilities.swsKg || 0) +
-      p.bufferVolumeL,
+    prepCoolingKwh: mediaCoolKwh + storageCoolKwh,
   }, p);
 
   return {
     params: p,
+    modelScope,
+    warnings,
+    massBalance,
+    referenceUtilities: table8[p.preset] || null,
     stages,
     finalStage,
     achievedDensity,
@@ -751,6 +789,7 @@ function simulate() {
       mediumKg,
       sterileVolumeL,
       heatVolumeL,
+      mixedTemperatureC,
       impurityChallengeKg,
       firstFilterRemovedKg: impurityChallengeKg * 0.8,
       secondFilterRemovedKg: impurityChallengeKg * 0.2,
@@ -758,6 +797,7 @@ function simulate() {
     },
     reaction: {
       biomassKg,
+      referenceYieldExceeded,
       impuritiesKg,
       depletedMediumKg,
       oxygenKg,
@@ -771,6 +811,11 @@ function simulate() {
       productMassAfterCentrifuge,
       depletedWasteKg,
       centrifugeWasteKg,
+      capturedSolidsKg,
+      requiredBufferKg,
+      discardedBufferKg,
+      actualWashBiomassFraction,
+      fillingResidualKg,
       retainedBufferKg,
       washedProductKg,
       filledBulkProductKg,
@@ -782,6 +827,7 @@ function simulate() {
       paperFillFactor,
     },
     energy: {
+      excludedMediumWarmingKwh: stages.reduce((sum, stage) => sum + stage.mediumWarmKwh, 0),
       mediaHeatKwh,
       mediaCoolKwh,
       storageCoolKwh,
@@ -794,28 +840,24 @@ function simulate() {
       extrusionCoolKwh,
       totalEnergyKwh,
     },
-    utility: {
-      ...reportedUtilities,
-      estimatedSteamKg: (mediaHeatKwh * 3600) / 2110,
-      estimatedCoolingWaterKg: (mediaCoolKwh * 3600) / (cpWater * 5),
-      estimatedChilledWaterKg: ((Math.abs(storageCoolKwh) + Math.abs(downstreamInitialCoolKwh) + Math.abs(centrifugeCoolKwh) + Math.abs(extrusionCoolKwh)) * 3600) / (cpWater * 5),
-    },
+    utility,
     timeline,
     totalTimeH,
     timing,
   };
 }
 
+function coolingEquivalentKg(dutyKwh) {
+  return dutyKwh * 3600 / (cpWater * 5);
+}
+
 function buildTimeline(stages, energy, params) {
   const finalCells = stages[stages.length - 1]?.endCells || 1;
-  const totalEnergyKwh = Math.max(energy.totalEnergyKwh || energy.mediaPrepKwh, 1);
   const downstreamStart = stages[stages.length - 1].endTimeH;
-  const downstreamH = Math.max(energy.timing?.downstreamH || downstreamDurationH(), 0.001);
+  let downstreamCoolingKwh = 0;
   const makePoint = (t, cells, biomass, cumulativeEnergy, stage) => {
     const mediaFraction = bounded(t / Math.max(energy.timing?.mediaPrepH || mediaPrepDuration(params), 0.001));
     const biologyFraction = bounded(cells / finalCells);
-    const downstreamFraction = bounded((t - downstreamStart) / downstreamH);
-    const energyFraction = bounded(cumulativeEnergy / totalEnergyKwh);
     return {
       t,
       cells,
@@ -824,12 +866,12 @@ function buildTimeline(stages, energy, params) {
       medium: (energy.mediumKg || 0) * mediaFraction,
       oxygen: (energy.oxygenKg || 0) * biologyFraction,
       co2: (energy.co2Kg || 0) * biologyFraction,
-      utilityWater: (energy.utilityWaterKg || 0) * bounded(energyFraction * 0.76 + downstreamFraction * 0.24),
+      coolingEquivalent5KKg: coolingEquivalentKg(energy.prepCoolingKwh * mediaFraction + downstreamCoolingKwh),
       stage,
     };
   };
   const points = [makePoint(0, 0, 0, 0, "Media prep")];
-  points.push(makePoint(stages[0].startTimeH, stages[0].startCells, 0, energy.mediaPrepKwh, "Media prep"));
+  points.push(makePoint(stages[0].startTimeH, 0, 0, energy.mediaPrepKwh, "Media prep"));
   let cumulativeEnergy = energy.mediaPrepKwh;
   stages.forEach((stage) => {
     for (let i = 0; i <= 12; i += 1) {
@@ -861,6 +903,7 @@ function buildTimeline(stages, energy, params) {
   Object.entries(downstreamDurationsH).forEach(([key, durationH]) => {
     downstreamCursor += durationH;
     cumulativeDownstreamEnergy += segmentEnergy[key] || 0;
+    if (key === "clarification" || key === "extrusion") downstreamCoolingKwh += segmentEnergy[key];
     points.push(makePoint(
       Math.min(downstreamCursor, energy.totalTimeH),
       stages[stages.length - 1].endCells,
@@ -889,7 +932,7 @@ function equations(sim) {
       expression: `${fmt(sim.medium.components.aminoAcids, 4)} Amino Acids + ${fmt(sim.medium.components.glucose, 4)} Glucose + ${fmt(sim.medium.components.igf1, 4)} IGF-1 + ${fmt(sim.medium.components.proteins, 4)} Proteins + ${fmt(sim.medium.components.salts, 4)} Salts + ${fmt(sim.medium.components.traceElements, 4)} Trace Elements + ${fmt(sim.medium.components.vitamins, 4)} Vitamins + ${fmt(sim.medium.waterKg, 4)} Water -> ${fmt(sim.medium.mediumKg, 4)} Medium`,
     },
     {
-      title: "Reaction 2: fermentation pseudo-stoichiometry",
+      title: "Decoding Reaction 2 · fixed-yield reference only",
       expression: "100 Medium + 5 O2 -> 5 Impurities + 10 Biomass + 10 CO2 + 80 Depleted Medium",
     },
     {
@@ -906,7 +949,7 @@ function equations(sim) {
     },
     {
       title: "Steam estimate",
-      expression: `steam_kg = abs(Q_kWh) * 3600 / 2110 = ${fmt(sim.utility.steamKg, 1)} kg`,
+      expression: `steam_kg = abs(Q_kWh) * 3600 / 2110 = ${fmt(sim.utility.estimatedSteamKg, 1)} kg`,
     },
     {
       title: "Centrifugation",
@@ -914,7 +957,7 @@ function equations(sim) {
     },
     {
       title: "Washing",
-      expression: `buffer_retained = biomass * (1 - ${fmt(p.washBiomassFraction, 2)}) / ${fmt(p.washBiomassFraction, 2)} = ${fmtKg(sim.downstream.retainedBufferKg)}`,
+      expression: `buffer_retained = min(supplied, recovered_biomass * (1 - ${fmt(p.washBiomassFraction, 2)}) / ${fmt(p.washBiomassFraction, 2)}) = ${fmtKg(sim.downstream.retainedBufferKg)}`,
     },
     {
       title: "Packaging",
@@ -926,10 +969,14 @@ function equations(sim) {
     },
     {
       title: "Overall output checkpoint",
-      expression: `main_outputs = packaged product + depleted waste + wash waste + CO2 = ${fmtKg(sim.downstream.packagedKg + sim.downstream.depletedWasteKg + sim.downstream.washWasteKg + sim.reaction.co2Kg)}`,
+      expression: `main_outputs = packaged product + clarified liquid + captured solids + wash waste + CO2 + filling residual = ${fmtKg(sim.massBalance.outputKg)}`,
     },
     {
-      title: "Energy total",
+      title: "Stage warming excluded from selected duties",
+      expression: `E_warming = sum of stage medium warming = ${fmt(sim.energy.excludedMediumWarmingKwh, 2)} kWh`,
+    },
+    {
+      title: "Selected thermal and agitation duties",
       expression: `E_total = E_media + E_seed + E_production + E_DSP = ${fmt(sim.energy.totalEnergyKwh, 1)} kWh`,
     },
     {
@@ -952,21 +999,24 @@ function allEquationEntries(sim) {
 function render() {
   simulation = simulate();
   const sim = simulation;
-  const maxTime = Math.ceil(sim.totalTimeH);
+  const maxTime = sim.totalTimeH;
   controls.timeSlider.max = maxTime;
   if (n(controls.timeSlider.value) > maxTime) controls.timeSlider.value = maxTime;
   const currentTime = n(controls.timeSlider.value);
-  outputs.time.textContent = `${fmt(currentTime, 1)} h`;
-  document.getElementById("scenarioTitle").textContent = "Bioprocess facility model";
+  outputs.time.textContent = `${fmt(currentTime, 2)} h`;
+  document.getElementById("scenarioTitle").textContent = scenarioTitle(sim);
+  const notice = document.getElementById("modelWarnings");
+  notice.hidden = !sim.warnings.length;
+  notice.textContent = sim.warnings.join(" ");
+  document.getElementById("modelScope").innerHTML = modelScope.map(text => `<li>${escapeHtml(text)}</li>`).join("");
   document.getElementById("factoryStatus").textContent = `${currentPhaseLabel(sim, currentTime)} · ${fmt(currentTime, 1)} h`;
-  if (downloadScenarioSelect && downloadScenarioSelect.value !== currentPreset) {
-    downloadScenarioSelect.value = currentPreset;
-  }
+  if (downloadScenarioSelect) downloadScenarioSelect.value = sim.params.preset || "custom";
 
   document.getElementById("packagedMass").textContent = fmtKg(sim.downstream.packagedKg);
   document.getElementById("biomassMass").textContent = fmtKg(sim.reaction.biomassKg);
-  document.getElementById("totalTime").textContent = `${fmt(sim.totalTimeH, 1)} h`;
-  document.getElementById("energyTotal").textContent = `${fmt(sim.energy.totalEnergyKwh, 0)} kWh`;
+  document.getElementById("recoveredMass").textContent = `${formatValue(sim.downstream.productBiomassKg)} kg recovered`;
+  document.getElementById("totalTime").textContent = `${fmt(sim.totalTimeH, 2)} h`;
+  document.getElementById("energyTotal").textContent = `${fmt(sim.energy.totalEnergyKwh, 2)} kWh`;
   document.getElementById("mediumDemand").textContent = fmtKg(sim.medium.mediumKg);
   document.getElementById("stepCount").textContent = `${processStepCatalog(sim).length} steps`;
   const elapsed = currentTime;
@@ -1001,53 +1051,46 @@ function plantInsights(sim) {
     ["Closeout", sim.timing.closeoutH],
   ];
   const bottleneck = timingSegments.reduce((max, item) => item[1] > max[1] ? item : max, timingSegments[0]);
-  const packagedKg = Math.max(sim.downstream.packagedKg, 1);
+  const packagedKg = sim.downstream.packagedKg;
   const cadenceKgDay = sim.downstream.packagedKg / Math.max(sim.totalTimeH / 24, 0.001);
   const energyIntensity = sim.energy.totalEnergyKwh / packagedKg;
   const mediumIntensity = sim.medium.mediumKg / packagedKg;
   const biomassYield = sim.downstream.packagedKg / Math.max(sim.medium.mediumKg + sim.params.bufferVolumeL, 1);
-  const utilityWaterKg =
-    (sim.utility.chilledWaterKg || 0) +
-    (sim.utility.estimatedCoolingWaterKg || 0) +
-    (sim.utility.cwsKg || 0) +
-    (sim.utility.awsKg || 0) +
-    (sim.utility.swsKg || 0) +
-    (sim.utility.processWaterKg || 0) +
-    sim.params.bufferVolumeL;
+  const utilityWaterKg = sim.utility.estimatedChilledWaterKg + sim.utility.estimatedCoolingWaterKg;
   return [
     {
       key: "cadence",
-      label: "Daily output",
-      value: `${fmt(cadenceKgDay, 0)} kg/day`,
-      detail: `${fmt(sim.totalTimeH, 1)} h batch cycle`,
+      label: "Packaged per sequence day",
+      value: `${fmtKg(cadenceKgDay)}/day`,
+      detail: `${fmt(sim.totalTimeH, 1)} h nominal sequence`,
       status: "steady",
     },
     {
       key: "bottleneck",
-      label: "Bottleneck",
+      label: "Longest phase",
       value: bottleneck[0],
-      detail: `${fmt(bottleneck[1], 1)} h critical path`,
+      detail: `${fmt(bottleneck[1], 1)} h in sequence`,
       status: bottleneck[0] === "Production" ? "critical" : "steady",
     },
     {
       key: "intensity",
-      label: "Energy intensity",
+      label: "Selected duties / packed kg",
       value: `${fmt(energyIntensity, 2)} kWh/kg`,
       detail: `${fmt(mediumIntensity, 1)} kg medium/kg product`,
       status: energyIntensity > 2 ? "watch" : "steady",
     },
     {
       key: "utilities",
-      label: "Utility envelope",
-      value: `${fmt(utilityWaterKg / 1000, 1)} t water`,
-      detail: `${fmt(sim.utility.steamKg || 0, 0)} kg steam / batch`,
+      label: "Cooling equivalent at 5 K",
+      value: `${fmt(utilityWaterKg / 1000, 1)} t`,
+      detail: `${fmt(sim.utility.estimatedSteamKg, 1)} kg steam estimate`,
       status: "watch",
     },
     {
       key: "yield",
-      label: "Process yield",
-      value: `${fmt(biomassYield * 100, 1)}%`,
-      detail: `${fmt(sim.downstream.packagedKg, 0)} kg packaged / batch`,
+      label: "Packaged / (medium + buffer)",
+      value: `${formatValue(biomassYield * 100)}%`,
+      detail: `${fmtKg(sim.downstream.packagedKg)} packaged`,
       status: biomassYield > 0.08 ? "steady" : "watch",
     },
   ];
@@ -1099,10 +1142,10 @@ function currentPhaseLabel(sim, currentTime) {
 
 function renderUtilityRail(sim) {
   const items = [
-    ["Steam", `${fmt(sim.utility.steamKg, 0)} kg`],
-    ["Chilled water", `${fmt(sim.utility.chilledWaterKg, 0)} kg`],
-    ["Synthetic air", `${fmt(sim.utility.syntheticAirKg, 0)} kg`],
-    ["CIP water", `${fmt(sim.utility.awsKg + sim.utility.cwsKg + sim.utility.swsKg, 0)} kg`],
+    ["Est. steam", fmtKg(sim.utility.estimatedSteamKg)],
+    ["Sterilization cooling equiv. (5 K)", fmtKg(sim.utility.estimatedCoolingWaterKg)],
+    ["Storage + DSP cooling equiv. (5 K)", fmtKg(sim.utility.estimatedChilledWaterKg)],
+    ["Warming excluded", `${fmt(sim.energy.excludedMediumWarmingKwh, 1)} kWh`],
   ];
   utilityRail.innerHTML = items.map(([label, value]) => `
     <div class="utility-pill">
@@ -1136,7 +1179,7 @@ function renderProcessDiagram(sim, currentTime) {
     <div class="side-stream">
       <div class="stream-chip"><span>O2 in</span><strong>${fmtKg(sim.reaction.oxygenKg)}</strong></div>
       <div class="stream-chip"><span>CO2 out</span><strong>${fmtKg(sim.reaction.co2Kg)}</strong></div>
-      <div class="stream-chip"><span>Depleted medium</span><strong>${fmtKg(sim.downstream.depletedWasteKg)}</strong></div>
+      <div class="stream-chip"><span>Clarified liquid S-156</span><strong>${fmtKg(sim.downstream.depletedWasteKg)}</strong></div>
       <div class="stream-chip"><span>Final product</span><strong>${fmtKg(sim.downstream.packagedKg)}</strong></div>
     </div>
   `;
@@ -1144,15 +1187,21 @@ function renderProcessDiagram(sim, currentTime) {
 
 function renderStreams(sim) {
   const rows = [
-    ["Medium feed", sim.medium.mediumKg, 0],
-    ["O2 / synthetic air", sim.reaction.oxygenKg, 0],
-    ["Wash buffer", sim.params.bufferVolumeL, 0],
-    ["Biomass", 0, sim.reaction.biomassKg],
-    ["Packaged product", 0, sim.downstream.packagedKg],
-    ["Total waste", 0, sim.downstream.depletedWasteKg + sim.downstream.washWasteKg + sim.reaction.co2Kg],
+    ["Prepared medium", sim.medium.mediumKg],
+    ["Modeled oxygen", sim.reaction.oxygenKg],
+    ["Wash buffer", sim.params.bufferVolumeL],
+    ["Containers", sim.downstream.containerKg],
+    ["Packaged product", null, sim.downstream.packagedKg],
+    ["Clarified liquid S-156", null, sim.downstream.depletedWasteKg],
+    ["Captured solids", null, sim.downstream.capturedSolidsKg],
+    ["Wash waste S-154", null, sim.downstream.washWasteKg],
+    ["Modeled CO₂", null, sim.reaction.co2Kg],
+    ["Filling residual", null, sim.downstream.fillingResidualKg],
+    ["Total", sim.massBalance.inputKg, sim.massBalance.outputKg],
   ];
+  const cell = kg => kg == null ? "" : formatValue(kg);
   document.getElementById("streamTable").innerHTML = rows
-    .map(([name, input, output]) => `<tr><td>${name}</td><td>${input ? fmt(input, 1) : ""}</td><td>${output ? fmt(output, 1) : ""}</td></tr>`)
+    .map(([name, input, output]) => `<tr><td>${name}</td><td>${cell(input)}</td><td>${cell(output)}</td></tr>`)
     .join("");
 }
 
@@ -1212,184 +1261,219 @@ function renderReferenceAssets() {
   target.innerHTML = paperTiles + assetTiles;
 }
 
+function stageDeviceKey(stage) {
+  if (stage.isFinal) return "br102";
+  const key = stage.id.toLowerCase().replace(/-/g, "");
+  return key === "br102" ? "seed-br102" : key;
+}
+
+function stageDevice(stage, index, sim) {
+  const { params, reaction } = sim;
+  const isFinal = stage.isFinal;
+  const type = isFinal ? "production STR" : { Flask: "shake flask", Wave: "wave bioreactor", STR: "seed STR" }[stage.type];
+  const icon = isFinal ? "productionReactor" : { Flask: "flask", Wave: "wave", STR: "seedReactor" }[stage.type];
+  return {
+    key: stageDeviceKey(stage),
+    id: stage.id,
+    title: `${stage.name} · ${fmt(stage.volumeL, stage.volumeL < 2 ? 1 : 0)} L`,
+    type,
+    icon,
+    stepKey: isFinal ? "production" : "seed",
+    x: isFinal ? 1046 : 112 + index * 176,
+    y: 458,
+    value: isFinal ? fmtKg(reaction.biomassKg) : scientific(stage.endCells),
+    properties: {
+      ...(isFinal ? { biomass_in_broth_kg: reaction.biomassKg } : {}),
+      working_volume_L: stage.volumeL,
+      start_cells: stage.startCells,
+      end_cells: stage.endCells,
+      power_kw: stage.powerKw,
+      duration_h: stage.durationH,
+      target_cells: stage.targetCells,
+      doublings: stage.doublings,
+      agitation_kwh: stage.agitationKwh,
+      reference_coolant_kg_h: stage.coolantKgH,
+      ...(isFinal ? { density_cells_ml: sim.achievedDensity, temperature_C: 37 } : {}),
+    },
+    massBalance: {
+      inputs: isFinal
+        ? {
+          seed_culture_kg: (stage.volumeL - stage.mediumAdditionL) * mediumDensityKgL,
+          added_medium_kg: stage.mediumAdditionL * mediumDensityKgL,
+          oxygen_kg: reaction.oxygenKg,
+        }
+        : { inoculum_cells: stage.startCells, medium_added_L: stage.mediumAdditionL },
+      outputs: isFinal
+        ? { broth_kg: reaction.cultureMassKg, co2_kg: reaction.co2Kg }
+        : { cells: stage.endCells, culture_volume_L: stage.volumeL },
+    },
+    energy: { agitation_kwh: stage.agitationKwh },
+    reactions: [
+      "target_cells = working_volume_L × 1,000 mL/L × target_density_cells_mL",
+      `end_cells = min(target_cells, start_cells × 2^(duration_h / ${params.doublingTimeH} h))`,
+      "agitation_kWh = power_kW × duration_h",
+      ...(isFinal ? ["Gross biomass = end_cells × cell_mass_kg × viability and is included in broth_kg.", "For the mass balance, seed culture and added medium use the nominal medium density.", "Modeled gas coefficients per kg gross biomass: 0.5 kg O₂ and 1 kg CO₂"] : []),
+    ],
+  };
+}
+
 function deviceCatalog(sim) {
   const stepByKey = Object.fromEntries(processStepCatalog(sim).map((step) => [step.key, step]));
-  const commonPhysical = { pressure_bar: 1.013, material_model: "water-like broth/media", cp_kj_kg_K: cpWater };
+  const { medium, downstream, energy, params, reaction, finalStage, utility } = sim;
+  const transfer = finalStage.transferOut;
+  const mixedTemperatureC = medium.mixedTemperatureC;
+  const capturedSolidsKg = downstream.capturedSolidsKg;
+  const mainSizingReference = "Decoding §3.1, Scenario 1 (main process, 90:10)";
+  const heatSizingReference = "Decoding §3.1.1, Scenario 2 (main process, 50:50)";
+  const localSizingReference = "Decoding §3.2.1, Scenario 3 (local scale)";
+  const localSizing = params.preset === "local";
+  const heatSizing = params.preset === "heat";
+  const mediaFilterSizing = {
+    reference_filter_area_m2: localSizing || heatSizing ? 10 : 20,
+    sizing_reference: localSizing ? localSizingReference : heatSizing ? heatSizingReference : mainSizingReference,
+  };
   return [
-    { key: "v101", id: "V-101", title: "Sensitive media blend", stepKey: "media", icon: "mediaBlend", x: 112, y: 138, type: "blend tank", value: `${fmt(sim.medium.sterileVolumeL)} L`, properties: { volume_L: sim.medium.sterileVolumeL, temperature_C: 25, mixing_min: 60, specific_power_kw_m3: 0.1, ...commonPhysical } },
-    { key: "de102", id: "DE-102", title: "Sterile filter 1", stepKey: "media", icon: "sterileFilter", x: 288, y: 138, type: "dead-end filter", value: `${fmt(sim.medium.firstFilterRemovedKg, 3)} kg removed`, properties: { filter_area_m2: 20, flux_L_m2_h: 250, removal_fraction: 0.8 } },
-    { key: "v102", id: "V-102", title: "Heat-stable media blend", stepKey: "media", icon: "mediaBlend", x: 112, y: 292, type: "blend tank", value: `${fmt(sim.medium.heatVolumeL)} L`, properties: { volume_L: sim.medium.heatVolumeL, temperature_C: 25, mixing_min: 60, specific_power_kw_m3: 0.1, ...commonPhysical } },
-    { key: "st101", id: "ST-101", title: "Heat sterilizer", stepKey: "media", icon: "heatSterilizer", x: 288, y: 292, type: "sterilizer", value: `${fmt(sim.energy.mediaHeatKwh, 1)} kWh`, properties: { inlet_C: 25, sterilization_C: 121, outlet_C: 35, steam_kg_reported: sim.utility.steamKg, steam_kg_estimated: sim.utility.estimatedSteamKg } },
-    { key: "de101", id: "DE-101", title: "Sterile filter 2", stepKey: "media", icon: "sterileFilter", x: 464, y: 138, type: "polishing filter", value: `${fmt(sim.medium.secondFilterRemovedKg, 3)} kg removed`, properties: { removal_fraction: 1.0, impurities_remaining_kg: 0 } },
-    { key: "mx101", id: "MX-101", title: "Medium mixer", stepKey: "media", icon: "mixer", x: 660, y: 214, type: "static mixer", value: fmtKg(sim.medium.mediumKg), properties: { reaction: "Reaction 1", output_medium_kg: sim.medium.mediumKg, water_kg: sim.medium.waterKg, solids_kg: sim.medium.solidsKg } },
-    { key: "v110", id: "V-110", title: "Cold medium store", stepKey: "media", icon: "coldStore", x: 842, y: 214, type: "storage tank", value: "4 C", properties: { storage_temperature_C: 4, storage_cooling_kwh: sim.energy.storageCoolKwh, chilled_water_kg_reported: sim.utility.chilledWaterKg } },
-    { key: "sfr101", id: "SFR-101", title: "Shake flask 0.1 L", stepKey: "seed", icon: "flask", x: 112, y: 458, type: "shake flask", value: scientific(sim.stages[0]?.endCells || 0), properties: stageProperties(sim.stages[0]) },
-    { key: "sfr102", id: "SFR-102", title: "Shake flask 1.6 L", stepKey: "seed", icon: "flask", x: 288, y: 458, type: "shake flask", value: scientific(sim.stages[1]?.endCells || 0), properties: stageProperties(sim.stages[1]) },
-    { key: "rbs101", id: "RBS-101", title: "Wave reactor 25 L", stepKey: "seed", icon: "wave", x: 464, y: 458, type: "wave bioreactor", value: scientific(sim.stages[2]?.endCells || 0), properties: stageProperties(sim.stages[2]) },
-    { key: "rbs102", id: "RBS-102", title: "Wave reactor 250 L", stepKey: "seed", icon: "wave", x: 640, y: 458, type: "wave bioreactor", value: scientific(sim.stages[3]?.endCells || 0), properties: stageProperties(sim.stages[3]) },
-    { key: "br101", id: "BR-101", title: "Seed STR 2,000 L", stepKey: "seed", icon: "seedReactor", x: 816, y: 458, type: "seed STR", value: scientific(sim.stages[4]?.endCells || 0), properties: stageProperties(sim.stages[4]) },
-    { key: "br102", id: sim.finalStage.id, title: "Production STR", stepKey: "production", icon: "productionReactor", x: 1046, y: 458, type: "production STR", value: fmtKg(sim.reaction.biomassKg), properties: { working_volume_L: sim.params.finalVolumeL, density_cells_ml: sim.achievedDensity, power_kw: sim.finalStage.powerKw, culture_duration_h: sim.params.stageDurationH, temperature_C: 37, oxygen_kg: sim.reaction.oxygenKg, co2_kg: sim.reaction.co2Kg } },
-    { key: "pm103", id: "PM-103", title: "Broth transfer pump", stepKey: "clarification", icon: "pump", x: 112, y: 672, type: "pump", value: "4,000 L/h", properties: { flow_L_h: 4000, pressure_increase_bar: 1 } },
-    { key: "hx101", id: "HX-101", title: "Broth cooler", stepKey: "clarification", icon: "exchanger", x: 288, y: 672, type: "heat exchanger", value: `${fmt(sim.energy.downstreamInitialCoolKwh, 1)} kWh`, properties: { inlet_C: 37, outlet_C: 25, cooling_kwh: sim.energy.downstreamInitialCoolKwh } },
-    { key: "ds101", id: "DS-101", title: "Disk-stack centrifuge", stepKey: "clarification", icon: "centrifuge", x: 464, y: 672, type: "centrifuge", value: fmtKg(sim.downstream.productMassAfterCentrifuge), properties: { recovery: sim.params.recovery, power_kw: 35.64, heat_dissipation_fraction: 0.25, product_biomass_fraction: 0.3839 } },
-    { key: "de103", id: "DE-103", title: "Waste sterile filter", stepKey: "waste", icon: "wasteFilter", x: 660, y: 822, type: "waste filter", value: fmtKg(sim.downstream.depletedWasteKg), properties: { filter_area_m2: 20, cartridges: 2 } },
-    { key: "v103", id: "V-103", title: "Depleted medium store", stepKey: "waste", icon: "wasteTank", x: 842, y: 822, type: "waste tank", value: fmtKg(sim.downstream.depletedWasteKg), properties: { storage_tank_volume_L: 14402.33, stream_id: "S-156" } },
-    { key: "wsh101", id: "WSH-101", title: "Biomass washer", stepKey: "washing", icon: "washer", x: 660, y: 672, type: "washer", value: fmtKg(sim.downstream.washedProductKg), properties: { buffer_volume_L: sim.params.bufferVolumeL, target_biomass_fraction: sim.params.washBiomassFraction, thermal_mixing_kwh: sim.energy.washThermalKwh } },
-    { key: "xd101", id: "XD-101", title: "Extruder", stepKey: "extrusion", icon: "extruder", x: 842, y: 672, type: "extruder", value: `${fmt(sim.energy.extrusionCoolKwh, 1)} kWh`, properties: { screw_velocity_rpm: 200, outlet_temperature_C: 4, cooling_kwh: sim.energy.extrusionCoolKwh } },
-    { key: "fl101", id: "FL-101", title: "Filler", stepKey: "packaging", icon: "filler", x: 1046, y: 672, type: "filling", value: `${fmt(sim.downstream.packageUnits, 0)} packs`, properties: { product_per_entity_kg: 1, container_kg_each: 0.01, filled_bulk_product_kg: sim.downstream.filledBulkProductKg, container_total_kg: sim.downstream.containerKg, paper_fill_factor: sim.downstream.paperFillFactor, paper_ds102_kg: paperReportedProduct.packagedKg } },
-  ].map((device) => {
-    const step = stepByKey[device.stepKey];
-    return {
-      ...device,
-      step,
-      reactions: deviceEquations(device, step),
-      massBalance: {
-        inputs: step?.inputs || {},
-        outputs: step?.outputs || {},
+    { key: "v101", id: "V-101", title: "Sensitive media blend", stepKey: "media", icon: "mediaBlend", x: 112, y: 138, type: "blend tank", value: `${fmt(medium.sterileVolumeL)} L`,
+      properties: { volume_L: medium.sterileVolumeL, temperature_C: 25, reference_mixing_min: 60, reference_specific_power_kw_m3: 0.1 },
+      massBalance: { outputs: { sensitive_blend_L: medium.sterileVolumeL } },
+    },
+    { key: "de102", id: "DE-102", title: "Sterile filter 1", stepKey: "media", icon: "sterileFilter", x: 288, y: 138, type: "dead-end filter", value: `${fmt(medium.firstFilterRemovedKg, 3)} kg removed`,
+      properties: { ...mediaFilterSizing, reference_flux_L_m2_h: 250, removal_fraction: 0.8 },
+      massBalance: { inputs: { blend_L: medium.sterileVolumeL, impurity_kg: medium.impurityChallengeKg }, outputs: { filtrate_L: medium.sterileVolumeL, removed_impurity_kg: medium.firstFilterRemovedKg, residual_impurity_kg: medium.secondFilterRemovedKg } },
+      reactions: ["removed_impurity_kg = 0.8 × impurity_challenge_kg", "residual_impurity_kg = impurity_challenge_kg − removed_impurity_kg"],
+    },
+    { key: "v102", id: "V-102", title: "Heat-stable media blend", stepKey: "media", icon: "mediaBlend", x: 112, y: 292, type: "blend tank", value: `${fmt(medium.heatVolumeL)} L`,
+      properties: { volume_L: medium.heatVolumeL, temperature_C: 25, reference_mixing_min: 60, reference_specific_power_kw_m3: 0.1 },
+      massBalance: { outputs: { heat_stable_blend_L: medium.heatVolumeL } },
+    },
+    { key: "st101", id: "ST-101", title: "Heat sterilizer", stepKey: "media", icon: "heatSterilizer", x: 288, y: 292, type: "sterilizer", value: `${fmt(energy.mediaHeatKwh, 1)} kWh`,
+      properties: { inlet_C: 25, sterilization_C: 121, outlet_C: 35, steam_kg_estimated: utility.estimatedSteamKg, ...(sim.referenceUtilities ? { table_8_steam_kg: sim.referenceUtilities.steamKg } : {}) },
+      massBalance: { inputs: { blend_L: medium.heatVolumeL }, outputs: { heat_sterilized_blend_L: medium.heatVolumeL } },
+      energy: { heat_kwh: energy.mediaHeatKwh, cooling_kwh: energy.mediaCoolKwh },
+      reactions: ["Q_heat_kWh = m_kg × cp_kJ_kg_K × (121 − 25) K / 3,600", "estimated_steam_kg = Q_heat_kWh × 3,600 kJ/kWh / (2,110 kJ/kg)", "Q_cool_kWh = m_kg × cp_kJ_kg_K × (121 − 35) K / 3,600", "The Decoding Table 8 batch steam total is selected for a matching reference scenario and uses a separate duty basis."],
+    },
+    { key: "de101", id: "DE-101", title: "Sterile filter 2", stepKey: "media", icon: "sterileFilter", x: 464, y: 138, type: "polishing filter", value: `${fmt(medium.secondFilterRemovedKg, 3)} kg removed`,
+      properties: { ...mediaFilterSizing, removal_fraction: 1, impurities_remaining_kg: medium.remainingImpuritiesKg },
+      massBalance: { inputs: { filtrate_L: medium.sterileVolumeL, impurity_kg: medium.secondFilterRemovedKg }, outputs: { polished_filtrate_L: medium.sterileVolumeL, removed_impurity_kg: medium.secondFilterRemovedKg } },
+      reactions: ["removed_impurity_kg = residual_impurity_after_filter_1_kg", "Modeled filtration preserves the assigned stream volume."],
+    },
+    { key: "mx101", id: "MX-101", title: "Medium mixer", stepKey: "media", icon: "mixer", x: 660, y: 214, type: "static mixer", value: fmtKg(medium.mediumKg),
+      properties: { mixed_temperature_C: mixedTemperatureC },
+      massBalance: { inputs: { sensitive_fraction_L: medium.sterileVolumeL, heat_stable_fraction_L: medium.heatVolumeL }, outputs: { medium_kg: medium.mediumKg } },
+      reactions: ["medium_kg = water_kg + dissolved_solids_kg"],
+    },
+    { key: "v110", id: "V-110", title: "Cold medium store", stepKey: "media", icon: "coldStore", x: 842, y: 214, type: "storage tank", value: "4 °C",
+      properties: {
+        mixed_inlet_C: mixedTemperatureC,
+        storage_temperature_C: 4,
+        medium_to_stages_L: sim.stages.reduce((sum, stage) => sum + stage.mediumAdditionL, 0),
+        initial_inoculum_volume_L: sim.stages[0].volumeL - sim.stages[0].mediumAdditionL,
+        storage_cooling_kwh: energy.storageCoolKwh,
       },
-      energy: step?.utilities || {},
-    };
-  });
-}
-
-function deviceEquations(device, step) {
-  const stepEquations = step?.equations || [];
-  const byType = {
-    "blend tank": [
-      "component_kg = concentration_g_L * volume_L / 1000",
-      "P_mix_kW = 0.1 kW/m3 * volume_m3",
-      "E_mix_kWh = P_mix_kW * 1 h",
-    ],
-    "dead-end filter": [
-      "J_L_m2_h = V_filtrate_L / (A_filter_m2 * t_h)",
-      "m_impurity_out = m_impurity_in * (1 - 0.80)",
-      "m_removed_1 = 0.80 * m_impurity_in",
-    ],
-    "polishing filter": [
-      "m_impurity_out = 0 after second sterile filtration",
-      "m_removed_2 = m_impurity_after_filter_1",
-      "sterile_fraction_out = sterile_fraction_in - removed_impurity",
-    ],
-    sterilizer: [
-      "Q_heat_kWh = m_kg * cp * (121 - 25) / 3600",
-      "Q_cool_kWh = m_kg * cp * (121 - 35) / 3600",
-      "steam_kg = Q_heat_kWh * 3600 / latent_heat_kJ_kg",
-    ],
-    "static mixer": [
-      "Reaction 1: medium_components + adjusted_water -> Medium",
-      "m_medium = m_water + sum(m_components)",
-      "m_water = m_target_medium - sum(m_components)",
-    ],
-    "storage tank": [
-      "Q_storage_cool_kWh = m_kg * cp * (35 - 4) / 3600",
-      "residence_inventory_kg = medium_density * storage_volume",
-      "storage_temperature_target = 4 C",
-    ],
-    "shake flask": [
-      "N_end = N_start * 2^(duration_h / doubling_time_h)",
-      "biomass_kg = N_end * cell_mass_kg * viability",
-      "E_agitation_kWh = P_kw * duration_h",
-    ],
-    "wave bioreactor": [
-      "N_end = N_start * 2^(duration_h / doubling_time_h)",
-      "E_agitation_kWh = rocking_power_kW * duration_h",
-      "coolant_kg_h = heat_release_kW * 3600 / (cp * delta_T)",
-    ],
-    "seed STR": [
-      "N_end = N_start * 2^(duration_h / doubling_time_h)",
-      "E_agitation_kWh = P_agitation_kW * duration_h",
-      "aeration_kg = synthetic_air_flow * duration_h",
-    ],
-    "production STR": [
-      "cells_total = V_L * 1000 * peak_VCD_cells_mL",
-      "C6H12O6 + 6 O2 -> 6 CO2 + 6 H2O + biomass",
-      "biomass_kg = cells_total * cell_mass_kg * viability",
-      "E_agitation_kWh = P_agitation_kW * culture_duration_h",
-    ],
-    pump: [
-      "P_hydraulic_kW = flow_m3_s * deltaP_Pa / efficiency / 1000",
-      "t_transfer_h = volume_L / flow_L_h",
-      "E_pump_kWh = P_hydraulic_kW * t_transfer_h",
-    ],
-    "heat exchanger": [
-      "Q_cooling_kWh = m_broth_kg * cp * (37 - 25) / 3600",
-      "coolant_kg = Q_kWh * 3600 / (cp * delta_T)",
-      "T_out = 25 C before disk-stack centrifuge",
-    ],
-    centrifuge: [
-      "m_product = m_broth * recovery",
-      "m_depleted_medium = m_broth - m_product",
-      "Q_heat_kWh = P_centrifuge_kW * t_h * heat_fraction",
-    ],
-    "waste filter": [
-      "m_filtered_waste = m_depleted_medium - retained_solids",
-      "J_waste = V_waste / (A_filter * t_filter)",
-      "retained_impurity = incoming_impurity",
-    ],
-    "waste tank": [
-      "inventory_waste_kg = depleted_medium_waste + wash_waste",
-      "tank_hold_up_L = inventory_waste_kg / density_kg_L",
-      "waste_stream = S-156 + S-154",
-    ],
-    washer: [
-      "m_washed_product = recovered_biomass / target_biomass_fraction",
-      "m_wash_waste = buffer_kg + displaced_depleted_medium",
-      "Q_wash_kWh = m_buffer_kg * cp * delta_T / 3600",
-    ],
-    extruder: [
-      "Q_extrusion_cool_kWh = m_product_kg * cp * (25 - 4) / 3600",
-      "m_extrudate = m_washed_product",
-      "shaft_work_kWh = P_extruder_kW * t_h",
-    ],
-    filling: [
-      "filled_bulk_product_kg = washed_product_kg * paper_fill_factor",
-      "packages = filled_bulk_product_kg / 1 kg",
-      "container_mass_kg = packages * 0.01 kg",
-      "m_packaged = filled_bulk_product_kg + container_mass",
-    ],
-  };
-  return [...(byType[device.type] || []), ...stepEquations].slice(0, 7);
-}
-
-function stageProperties(stage = {}) {
-  return {
-    working_volume_L: stage.volumeL || 0,
-    start_cells: stage.startCells || 0,
-    end_cells: stage.endCells || 0,
-    doublings: stage.doublings || 0,
-    power_kw: stage.powerKw || 0,
-    agitation_kwh: stage.agitationKwh || 0,
-    coolant_kg_h: stage.coolantKgH || 0,
-    duration_h: stage.durationH || 0,
-  };
+      massBalance: { inputs: { medium_kg: medium.mediumKg }, outputs: { medium_kg: medium.mediumKg } },
+      energy: { cooling_kwh: energy.storageCoolKwh },
+      reactions: [`Q_storage_kWh = medium_kg × cp_kJ_kg_K × (${fmt(mixedTemperatureC, 2)} − 4) K / 3,600`,
+        "The stage feeds sum to the nominal culture volume less the initial inoculum volume."],
+    },
+    ...sim.stages.map((stage, index) => stageDevice(stage, index, sim)),
+    { key: "pm103", id: "PM-103", title: "Broth transfer pump", stepKey: "clarification", icon: "pump", x: 112, y: 672, type: "pump", value: `${fmt(transfer.flowLh)} L/h`,
+      properties: { flow_L_h: transfer.flowLh, transfer_duration_h: transfer.durationH, reference_pressure_increase_bar: 1 },
+      massBalance: { inputs: { broth_kg: reaction.cultureMassKg }, outputs: { broth_kg: reaction.cultureMassKg } },
+      reactions: ["nominal_transfer_h = final_working_volume_L / transfer_rate_L_h"],
+    },
+    { key: "hx101", id: "HX-101", title: "Broth cooler", stepKey: "clarification", icon: "exchanger", x: 288, y: 672, type: "heat exchanger", value: `${fmt(energy.downstreamInitialCoolKwh, 1)} kWh`,
+      properties: { inlet_C: 37, outlet_C: 25, cooling_kwh: energy.downstreamInitialCoolKwh },
+      massBalance: { inputs: { broth_kg: reaction.cultureMassKg }, outputs: { cooled_broth_kg: reaction.cultureMassKg } },
+      energy: { cooling_kwh: energy.downstreamInitialCoolKwh },
+      reactions: ["Q_cooling_kWh = broth_kg × cp_kJ_kg_K × (37 − 25) K / 3,600"],
+    },
+    { key: "ds101", id: "DS-101", title: "Disk-stack centrifuge", stepKey: "clarification", icon: "centrifuge", x: 464, y: 672, type: "centrifuge", value: fmtKg(downstream.productMassAfterCentrifuge),
+      properties: { biomass_recovery_fraction: params.recovery, target_biomass_fraction: 0.3839, actual_biomass_fraction: downstream.productBiomassKg / downstream.productMassAfterCentrifuge, reference_power_kw: 35.64, reference_heat_dissipation_fraction: 0.25 },
+      massBalance: { inputs: { broth_kg: reaction.cultureMassKg }, outputs: { concentrated_product_kg: downstream.productMassAfterCentrifuge, mixed_reject_kg: downstream.centrifugeWasteKg } },
+      energy: { cooling_kwh: energy.centrifugeCoolKwh },
+      reactions: ["recovered_biomass_kg = gross_biomass_kg × biomass_recovery_fraction", "concentrated_product_kg = recovered_biomass_kg + product_impurity_kg + available_entrained_liquid_kg (38.39% biomass target)", "mixed_reject_kg = max(broth_kg − concentrated_product_kg, 0)", "Q_cooling_kWh = concentrated_product_kg × cp_kJ_kg_K × (25 − 15) K / 3,600"],
+    },
+    { key: "de103", id: "DE-103", title: "Waste sterile filter", stepKey: "waste", icon: "wasteFilter", x: 660, y: 822, type: "waste filter", value: fmtKg(downstream.depletedWasteKg),
+      properties: { reference_filter_area_m2: localSizing ? 10 : 20, reference_cartridges: localSizing ? 1 : 2, sizing_reference: localSizing ? localSizingReference : mainSizingReference },
+      massBalance: { inputs: { mixed_reject_kg: downstream.centrifugeWasteKg }, outputs: { clarified_liquid_kg: downstream.depletedWasteKg, captured_solids_kg: capturedSolidsKg } },
+      reactions: ["captured_solids_kg = mixed_reject_kg − clarified_liquid_kg"],
+    },
+    { key: "v103", id: "V-103", title: "Clarified waste store", stepKey: "waste", icon: "wasteTank", x: 842, y: 822, type: "waste tank", value: fmtKg(downstream.depletedWasteKg),
+      properties: { reference_storage_tank_volume_L: 14402.33, sizing_reference: mainSizingReference, stream_id: "S-156" },
+      massBalance: { inputs: { clarified_liquid_kg: downstream.depletedWasteKg }, outputs: { clarified_liquid_inventory_kg: downstream.depletedWasteKg } },
+      reactions: ["stored_liquid_kg = clarified_liquid_S_156_kg", "Tank capacity is the Scenario 1 reference from Decoding §3.1.3. Scenario 3 repeats the V-103 tank identifier for two capacities.", "Wash waste S-154 leaves through a separate stream."],
+    },
+    { key: "wsh101", id: "WSH-101", title: "Biomass washer", stepKey: "washing", icon: "washer", x: 660, y: 672, type: "washer", value: fmtKg(downstream.washedProductKg),
+      properties: { buffer_volume_L: params.bufferVolumeL, target_biomass_fraction: params.washBiomassFraction, actual_biomass_fraction: downstream.actualWashBiomassFraction, discarded_buffer_in_waste_kg: downstream.discardedBufferKg, thermal_mixing_kwh: energy.washThermalKwh },
+      massBalance: { inputs: { concentrated_product_kg: downstream.productMassAfterCentrifuge, buffer_solution_kg: params.bufferVolumeL }, outputs: { washed_product_kg: downstream.washedProductKg, wash_waste_kg: downstream.washWasteKg } },
+      energy: { thermal_mixing_kwh: energy.washThermalKwh },
+      reactions: ["retained_buffer_kg = min(required_buffer_kg, supplied_buffer_kg)", "washed_product_kg = recovered_biomass_kg + retained_buffer_kg", "wash_waste_kg = displaced_liquid_kg + displaced_impurities_kg + discarded_buffer_in_waste_kg", "Q_mix_kWh = supplied_buffer_kg × cp_kJ_kg_K × (10.8 − 4) K / 3,600"],
+    },
+    { key: "xd101", id: "XD-101", title: "Extruder", stepKey: "extrusion", icon: "extruder", x: 842, y: 672, type: "extruder", value: `${fmt(energy.extrusionCoolKwh, 1)} kWh`,
+      properties: { inlet_C: 10.8, outlet_C: 4, cooling_kwh: energy.extrusionCoolKwh, reference_screw_velocity_rpm: 200 },
+      massBalance: { inputs: { washed_product_kg: downstream.washedProductKg }, outputs: { extrudate_kg: downstream.washedProductKg } },
+      energy: { cooling_kwh: energy.extrusionCoolKwh },
+      reactions: ["Q_extrusion_kWh = washed_product_kg × cp_kJ_kg_K × (10.8 − 4) K / 3,600", "extrudate_kg = washed_product_kg"],
+    },
+    { key: "fl101", id: "FL-101", title: "Filler", stepKey: "packaging", icon: "filler", x: 1046, y: 672, type: "filling", value: `${formatValue(downstream.packageUnits)} pack eq.`,
+      properties: { product_kg_per_pack: 1, container_kg_each: 0.01, filling_calibration_kg: downstream.fillingCalibrationKg, paper_fill_factor: downstream.paperFillFactor, filled_bulk_product_kg: downstream.filledBulkProductKg, container_total_kg: downstream.containerKg },
+      massBalance: { inputs: { extrudate_kg: downstream.washedProductKg, container_kg: downstream.containerKg }, outputs: { packaged_product_kg: downstream.packagedKg, filling_calibration_residual_kg: downstream.fillingResidualKg } },
+      reactions: ["filled_bulk_kg = washed_product_kg × paper_fill_factor", "pack_equivalents = filled_bulk_kg / (1 kg per pack)", "packaged_product_kg = filled_bulk_kg + pack_equivalents × 0.01 kg", "filling_calibration_residual_kg = washed_product_kg − filled_bulk_kg (accounting adjustment)"],
+    },
+  ].map((device) => ({
+    ...device,
+    step: stepByKey[device.stepKey],
+    reactions: device.reactions || [],
+    massBalance: { inputs: {}, outputs: {}, ...device.massBalance },
+    energy: device.energy || {},
+  }));
 }
 
 function streamCatalog(sim) {
+  const { medium, downstream, params, reaction, finalStage, stages } = sim;
+  const productionId = finalStage.id;
+  const transfer = finalStage.transferOut;
+  const capturedSolidsKg = downstream.capturedSolidsKg;
   return [
-    stream("s-sensitive", "Sensitive media fraction", "V-101", "DE-102", "v101", "de102", `${fmt(sim.medium.sterileVolumeL)} L`, "media", { components: "IGF-1, proteins, vitamins", temperature_C: 25 }),
-    stream("s-filtered", "Filtered sensitive fraction", "DE-102", "DE-101", "de102", "de101", `${fmt(sim.medium.sterileVolumeL)} L`, "media", { impurities_removed_kg: sim.medium.firstFilterRemovedKg }),
-    stream("s-stable", "Heat-stable fraction", "V-102", "ST-101", "v102", "st101", `${fmt(sim.medium.heatVolumeL)} L`, "media", { components: "amino acids, glucose, salts, trace elements" }),
-    stream("s-sterile-heat", "Heat sterilized fraction", "ST-101", "MX-101", "st101", "mx101", `${fmt(sim.medium.heatVolumeL)} L`, "energy", { temperature_C: 35, heat_kwh: sim.energy.mediaHeatKwh }),
-    stream("s-medium", "Prepared medium", "MX-101", "V-110", "mx101", "v110", fmtKg(sim.medium.mediumKg), "media", { medium_kg: sim.medium.mediumKg, storage_C: 4 }),
-    stream("s-feed-seed", "Cold medium feed", "V-110", "SFR-101", "v110", "sfr101", fmtKg(sim.medium.mediumKg), "media", { temperature_C: 4 }),
-    stream("s-sfr101", "Seed transfer", "SFR-101", "SFR-102", "sfr101", "sfr102", scientific(sim.stages[0]?.endCells || 0), "cells", { cells: sim.stages[0]?.endCells || 0 }),
-    stream("s-sfr102", "Seed transfer", "SFR-102", "RBS-101", "sfr102", "rbs101", scientific(sim.stages[1]?.endCells || 0), "cells", { cells: sim.stages[1]?.endCells || 0 }),
-    stream("s-rbs101", "Seed transfer", "RBS-101", "RBS-102", "rbs101", "rbs102", scientific(sim.stages[2]?.endCells || 0), "cells", { cells: sim.stages[2]?.endCells || 0 }),
-    stream("s-rbs102", "Seed transfer", "RBS-102", "BR-101", "rbs102", "br101", scientific(sim.stages[3]?.endCells || 0), "cells", { cells: sim.stages[3]?.endCells || 0 }),
-    stream("s-br101", "Production inoculum", "BR-101", "BR-102", "br101", "br102", scientific(sim.stages[4]?.endCells || 0), "cells", { cells: sim.stages[4]?.endCells || 0 }),
-    stream("s-o2", "O2 / synthetic air", "Utility", "BR-102", null, "br102", fmtKg(sim.reaction.oxygenKg), "utility", { oxygen_kg: sim.reaction.oxygenKg, synthetic_air_kg: sim.utility.syntheticAirKg }),
-    stream("s-co2", "CO2 vent", "BR-102", "Vent", "br102", null, fmtKg(sim.reaction.co2Kg), "waste", { co2_kg: sim.reaction.co2Kg }),
-    stream("s-broth", "Culture broth S-145", "BR-102", "PM-103", "br102", "pm103", fmtKg(sim.reaction.cultureMassKg), "cells", { biomass_kg: sim.reaction.biomassKg, depleted_medium_kg: sim.reaction.depletedMediumKg, impurities_kg: sim.reaction.impuritiesKg }),
-    stream("s-cool-broth", "Cooled broth", "HX-101", "DS-101", "hx101", "ds101", fmtKg(sim.reaction.cultureMassKg), "energy", { inlet_C: 37, outlet_C: 25 }),
-    stream("s-clarified", "Centrifuge product", "DS-101", "WSH-101", "ds101", "wsh101", fmtKg(sim.downstream.productMassAfterCentrifuge), "cells", { product_biomass_kg: sim.downstream.productBiomassKg }),
-    stream("s-depleted", "Depleted medium S-156", "DS-101", "DE-103", "ds101", "de103", fmtKg(sim.downstream.depletedWasteKg), "waste", { depleted_medium_waste_kg: sim.downstream.depletedWasteKg }),
-    stream("s-depleted-store", "Filtered depleted waste", "DE-103", "V-103", "de103", "v103", fmtKg(sim.downstream.depletedWasteKg), "waste", { stream_id: "S-156" }),
-    stream("s-buffer", "Wash buffer", "Buffer", "WSH-101", null, "wsh101", `${fmt(sim.params.bufferVolumeL)} L`, "utility", { buffer_volume_L: sim.params.bufferVolumeL, inlet_C: 4 }),
-    stream("s-wash-waste", "Wash waste S-154", "WSH-101", "Waste", "wsh101", null, fmtKg(sim.downstream.washWasteKg), "waste", { wash_waste_kg: sim.downstream.washWasteKg }),
-    stream("s-washed", "Washed biomass", "WSH-101", "XD-101", "wsh101", "xd101", fmtKg(sim.downstream.washedProductKg), "cells", { biomass_fraction: sim.params.washBiomassFraction }),
-    stream("s-extruded", "Extruded product", "XD-101", "FL-101", "xd101", "fl101", fmtKg(sim.downstream.washedProductKg), "product", { outlet_C: 4 }),
-    stream("s-containers", "Containers", "Packaging supply", "FL-101", null, "fl101", fmtKg(sim.downstream.containerKg), "utility", { container_kg: sim.downstream.containerKg }),
-    stream("s-packaged", "Packaged product", "FL-101", "Product", "fl101", null, fmtKg(sim.downstream.packagedKg), "product", { packaged_product_kg: sim.downstream.packagedKg }),
+    stream("s-sensitive", "Sensitive media fraction", "V-101", "DE-102", "v101", "de102", `${fmt(medium.sterileVolumeL)} L`, "media", { volume_L: medium.sterileVolumeL, components: "IGF-1, proteins, vitamins", temperature_C: 25 }),
+    stream("s-filtered", "Filtered sensitive fraction", "DE-102", "DE-101", "de102", "de101", `${fmt(medium.sterileVolumeL)} L`, "media", { volume_L: medium.sterileVolumeL, impurity_kg: medium.secondFilterRemovedKg }),
+    stream("s-polished", "Polished sensitive fraction", "DE-101", "MX-101", "de101", "mx101", `${fmt(medium.sterileVolumeL)} L`, "media", { volume_L: medium.sterileVolumeL, impurity_kg: medium.remainingImpuritiesKg }),
+    stream("s-stable", "Heat-stable fraction", "V-102", "ST-101", "v102", "st101", `${fmt(medium.heatVolumeL)} L`, "media", { volume_L: medium.heatVolumeL, components: "amino acids, glucose, salts, trace elements", temperature_C: 25 }),
+    stream("s-sterile-heat", "Heat sterilized fraction", "ST-101", "MX-101", "st101", "mx101", `${fmt(medium.heatVolumeL)} L`, "energy", { volume_L: medium.heatVolumeL, temperature_C: 35 }),
+    stream("s-medium", "Prepared medium", "MX-101", "V-110", "mx101", "v110", fmtKg(medium.mediumKg), "media", { medium_kg: medium.mediumKg }),
+    ...stages.map((stage, index) => {
+      const key = stageDeviceKey(stage);
+      const title = index === 0 ? "First-stage medium addition" : `Medium addition to ${stage.name}`;
+      return stream(index === 0 ? "s-feed-seed" : `s-feed-${key}`, title, "V-110", stage.id, "v110", key,
+        `${fmt(stage.mediumAdditionL, 3)} L`, "media", { medium_added_L: stage.mediumAdditionL, temperature_C: 4 });
+    }),
+    ...stages.slice(0, -1).map((stage, index) => {
+      const next = stages[index + 1];
+      const key = stageDeviceKey(stage);
+      return stream(`s-${key}`, next.isFinal ? "Production inoculum" : "Seed transfer", stage.id, next.id, key, stageDeviceKey(next), scientific(stage.endCells), "cells", {
+        cells: stage.endCells,
+        culture_volume_L: stage.volumeL,
+        flow_L_min: stage.transferOut.flowLmin,
+        transfer_duration_min: stage.transferOut.durationMin,
+      });
+    }),
+    stream("s-o2", "Modeled oxygen input", "Utility", productionId, null, "br102", fmtKg(reaction.oxygenKg), "utility", { oxygen_kg: reaction.oxygenKg }),
+    stream("s-co2", "Modeled CO2 vent", productionId, "Vent", "br102", null, fmtKg(reaction.co2Kg), "waste", { co2_kg: reaction.co2Kg }),
+    stream("s-broth", "Culture broth S-145", productionId, "PM-103", "br102", "pm103", fmtKg(reaction.cultureMassKg), "cells", { broth_kg: reaction.cultureMassKg, biomass_kg: reaction.biomassKg, remaining_broth_liquid_kg: reaction.depletedMediumKg, impurities_kg: reaction.impuritiesKg, flow_L_h: transfer.flowLh, stream_id: "S-145" }),
+    stream("s-pumped-broth", "Pumped broth", "PM-103", "HX-101", "pm103", "hx101", fmtKg(reaction.cultureMassKg), "cells", { broth_kg: reaction.cultureMassKg }),
+    stream("s-cool-broth", "Cooled broth", "HX-101", "DS-101", "hx101", "ds101", fmtKg(reaction.cultureMassKg), "energy", { broth_kg: reaction.cultureMassKg, temperature_C: 25 }),
+    stream("s-clarified", "Centrifuge product", "DS-101", "WSH-101", "ds101", "wsh101", fmtKg(downstream.productMassAfterCentrifuge), "cells", { concentrated_product_kg: downstream.productMassAfterCentrifuge, product_biomass_kg: downstream.productBiomassKg }),
+    stream("s-depleted", "Mixed centrifuge reject S-147", "DS-101", "DE-103", "ds101", "de103", fmtKg(downstream.centrifugeWasteKg), "waste", { centrifuge_waste_kg: downstream.centrifugeWasteKg, clarified_liquid_component_kg: downstream.depletedWasteKg, captured_solids_component_kg: capturedSolidsKg, stream_id: "S-147" }),
+    stream("s-depleted-store", "Clarified liquid to storage", "DE-103", "V-103", "de103", "v103", fmtKg(downstream.depletedWasteKg), "waste", { clarified_liquid_kg: downstream.depletedWasteKg }),
+    stream("s-liquid-out", "Clarified liquid S-156", "V-103", "Liquid outlet", "v103", null, fmtKg(downstream.depletedWasteKg), "waste", { clarified_liquid_kg: downstream.depletedWasteKg, stream_id: "S-156" }),
+    stream("s-captured", "Captured solids", "DE-103", "Separated solids", "de103", null, fmtKg(capturedSolidsKg), "waste", { captured_solids_kg: capturedSolidsKg }),
+    stream("s-buffer", "Wash buffer", "Buffer", "WSH-101", null, "wsh101", `${fmt(params.bufferVolumeL)} L`, "utility", { buffer_volume_L: params.bufferVolumeL, inlet_C: 4 }),
+    stream("s-wash-waste", "Wash waste S-154", "WSH-101", "Waste", "wsh101", null, fmtKg(downstream.washWasteKg), "waste", { wash_waste_kg: downstream.washWasteKg, stream_id: "S-154" }),
+    stream("s-washed", "Washed biomass", "WSH-101", "XD-101", "wsh101", "xd101", fmtKg(downstream.washedProductKg), "cells", { washed_product_kg: downstream.washedProductKg, actual_biomass_fraction: downstream.actualWashBiomassFraction, temperature_C: 10.8 }),
+    stream("s-extruded", "Extruded product", "XD-101", "FL-101", "xd101", "fl101", fmtKg(downstream.washedProductKg), "product", { extrudate_kg: downstream.washedProductKg, outlet_C: 4 }),
+    stream("s-containers", "Containers", "Packaging supply", "FL-101", null, "fl101", fmtKg(downstream.containerKg), "utility", { container_kg: downstream.containerKg }),
+    stream("s-filling-residual", "Filling reconciliation", "FL-101", "Unallocated", "fl101", null, fmtKg(downstream.fillingResidualKg), "waste", { filling_residual_kg: downstream.fillingResidualKg }),
+    stream("s-packaged", "Packaged product", "FL-101", "Product", "fl101", null, fmtKg(downstream.packagedKg), "product", { packaged_product_kg: downstream.packagedKg }),
   ];
 }
 
@@ -1418,7 +1502,7 @@ function renderFactoryMap(sim, currentTime) {
       <text class="factory-zone-label" x="68" y="580">Downstream processing</text>
       <text class="factory-zone-label" x="878" y="580">Waste and side streams</text>
       ${streams.map((item, index) => renderStreamPath(item, deviceByKey, index)).join("")}
-      ${devices.map((device) => renderDeviceNode(device, currentPhase(sim, currentTime))).join("")}
+      ${devices.map((device) => renderDeviceNode(device, currentPhase(sim, currentTime), activePfdNodeKey(sim, currentTime))).join("")}
       <g class="factory-callout compact">
         <rect x="1164" y="72" width="178" height="62" rx="12"/>
         <text x="1182" y="98">${escapeHtml(currentPhaseLabel(sim, currentTime))}</text>
@@ -1449,9 +1533,9 @@ function factoryLegendRows() {
   ];
 }
 
-function renderDeviceNode(device, phase) {
+function renderDeviceNode(device, phase, activeKey) {
   const selected = selectedDetail.type === "device" && selectedDetail.key === device.key;
-  const active = device.stepKey === phase;
+  const active = device.stepKey === "seed" ? device.key === activeKey : device.stepKey === phase;
   const tip = deviceTooltip(device);
   const shortLabel = factoryShortLabel(device);
   return `
@@ -1470,6 +1554,7 @@ function renderDeviceNode(device, phase) {
 }
 
 function factoryShortLabel(device) {
+  if (device.type === "seed STR") return `${fmt(device.properties.working_volume_L)} L STR`;
   return {
     v101: "Sensitive media",
     de102: "Filter 1",
@@ -1504,8 +1589,13 @@ function renderStreamPath(item, deviceByKey, index = 0) {
   const selected = selectedDetail.type === "stream" && selectedDetail.key === item.key;
   const className = `stream-path ${item.category} ${selected ? "selected" : ""}`;
   const tip = streamTooltip(item);
-  const d = `M ${start[0]} ${start[1]} C ${midX} ${start[1]}, ${midX} ${end[1]}, ${end[0]} ${end[1]}`;
-  const specialAnchor = streamTagSpecialAnchor(item);
+  const mediumFeed = item.fromKey === "v110";
+  const d = mediumFeed
+    ? `M ${from.x} ${from.y + 54} V 344 H ${to.x} V ${to.y - 40}`
+    : item.key === "s-broth"
+      ? `M ${from.x} ${from.y + 54} V 548 H ${to.x} V ${to.y - 40}`
+      : externalRoute(item, from || to) || `M ${start[0]} ${start[1]} C ${midX} ${start[1]}, ${midX} ${end[1]}, ${end[0]} ${end[1]}`;
+  const specialAnchor = mediumFeed ? [to.x, 393] : streamTagSpecialAnchor(item);
   const anchor = specialAnchor || streamTagAnchor(item, start, end, midX);
   const labelX = specialAnchor ? anchor[0] : anchor[0] + streamTagOffset(index, "x");
   const labelY = specialAnchor ? anchor[1] : anchor[1] + streamTagOffset(index, "y");
@@ -1525,12 +1615,38 @@ function renderStreamPath(item, deviceByKey, index = 0) {
   `;
 }
 
+// Separate utility and waste branches from product lines on the fixed SVG floor plan.
+const externalPorts = {
+  "s-o2": [1119, 367],
+  "s-co2": [1195, 458],
+  "s-buffer": [660, 592],
+  "s-wash-waste": [693, 760],
+  "s-captured": [524, 822],
+  "s-liquid-out": [947, 822],
+  "s-containers": [1046, 600],
+  "s-filling-residual": [1046, 806],
+  "s-packaged": [1195, 672],
+};
+
+function externalRoute(item, device) {
+  const port = externalPorts[item.key];
+  if (!port) return null;
+  const unit = [device.x, device.y];
+  const [start, end] = item.fromKey ? [unit, port] : [port, unit];
+  return `M ${start.join(" ")} L ${end.join(" ")}`;
+}
+
 function streamTagSpecialAnchor(item) {
-  return {
-    "s-o2": [970, 386],
-    "s-buffer": [560, 560],
-    "s-wash-waste": [760, 760],
-    "s-containers": [982, 600],
+  return externalPorts[item.key] || {
+    "s-medium": [750, 214],
+    "s-broth": [536, 548],
+    "s-pumped-broth": [200, 672],
+    "s-cool-broth": [376, 672],
+    "s-clarified": [562, 672],
+    "s-depleted": [562, 739],
+    "s-depleted-store": [751, 822],
+    "s-washed": [751, 672],
+    "s-extruded": [944, 672],
   }[item.key] || null;
 }
 
@@ -1565,7 +1681,7 @@ function inspectorMetricLabel(key) {
     power_kw: "Power",
     culture_duration_h: "Culture time",
     biomass_kg: "Biomass",
-    depleted_medium_kg: "Depleted medium",
+    depleted_medium_kg: "Remaining broth liquid",
     agitation_kwh: "Agitation energy",
     cooling_kwh: "Cooling duty",
     heat_kwh: "Heat duty",
@@ -1585,7 +1701,7 @@ function inspectorMetricLabel(key) {
     co2_kg: "CO2",
     medium_kg: "Medium",
     product_biomass_kg: "Product biomass",
-    depleted_medium_waste_kg: "Spent medium",
+    depleted_medium_waste_kg: "Clarified liquid",
     wash_waste_kg: "Wash side stream",
     packaged_product_kg: "Packaged product",
     container_kg: "Container mass",
@@ -1594,7 +1710,10 @@ function inspectorMetricLabel(key) {
     inlet_C: "Inlet temp.",
     outlet_C: "Outlet temp.",
   };
-  if (labels[key]) return labels[key];
+  if (labels[key]) {
+    const unit = { kg: "kg", kwh: "kWh", kw: "kW", L: "L", C: "°C", h: "h", m2: "m²", ml: "cells/mL" }[key.split("_").at(-1)];
+    return unit ? `${labels[key]} (${unit})` : labels[key];
+  }
   return String(key)
     .replace(/_kg_h\b/g, " kg/h")
     .replace(/_kwh\b/g, " kWh")
@@ -1612,6 +1731,7 @@ function detailForSelection(sim) {
     if (item) return { type: "stream", item };
   }
   const device = deviceCatalog(sim).find((entry) => entry.key === selectedDetail.key) || deviceCatalog(sim).find((entry) => entry.key === "br102");
+  selectedDetail = { type: "device", key: device.key };
   selectedStepKey = device.stepKey;
   return { type: "device", item: device };
 }
@@ -1667,13 +1787,7 @@ function streamColor(category) {
 }
 
 function streamEquations(item) {
-  const base = [`stream_mass_or_count = upstream_output routed to downstream_input`, `selected_stream = ${item.title}: ${item.value}`];
-  if (item.category === "media") base.push("component_kg = concentration_g_L * volume_L / 1000");
-  if (item.category === "cells") base.push("biomass_kg = cells * cell_mass_kg * viability");
-  if (item.category === "energy") base.push("Q_kWh = mass_kg * 4.184 * delta_T / 3600");
-  if (item.category === "waste") base.push("waste_total = depleted_medium_waste + wash_waste + removed_impurities");
-  if (item.category === "product") base.push("packaged_mass = filled_bulk_product + container_mass");
-  return base;
+  return item.equations || [`${item.title} · ${item.value} from ${item.from} to ${item.to}`];
 }
 
 function firstEntries(object = {}, limit = 2) {
@@ -1716,6 +1830,7 @@ function operationExplanationData(sim) {
   const streams = streamCatalog(sim);
   const steps = processStepCatalog(sim);
   return {
+    ...exportContext(sim),
     generated_at: new Date().toISOString(),
     model: modelName,
     process_steps: steps.map((step) => ({
@@ -1779,21 +1894,20 @@ function formatValue(value) {
 }
 
 function referenceComparisons(sim) {
-  const processTarget = currentPreset === "heat" ? pythonBaseline.processCompleteH5050 : currentPreset === "local" ? pythonBaseline.localProcessCompleteH : pythonBaseline.processCompleteH;
-  const steamTarget = currentPreset === "heat" ? 216.53 : pythonBaseline.steamKg;
+  // Only like-for-like reference quantities. Local and STR have different
+  // downstream boundaries in Decoding, and custom inputs have no reference.
+  const key = sim.params.preset;
+  if (key !== "main" && key !== "heat") return [];
+  const heat = key === "heat";
   return [
-    ["Prepared medium", sim.medium.mediumKg, pythonBaseline.mediaKg, "kg"],
-    ["Sterile filtration volume", sim.medium.sterileVolumeL, pythonBaseline.sterileVolumeL, "L"],
-    ["Heat sterilization volume", sim.medium.heatVolumeL, pythonBaseline.heatVolumeL, "L"],
-    ["Production biomass", sim.reaction.biomassKg, pythonBaseline.biomassKg, "kg"],
-    ["Depleted medium", sim.reaction.depletedMediumKg, pythonBaseline.depletedMediumKg, "kg"],
-    ["Impurities", sim.reaction.impuritiesKg, pythonBaseline.impuritiesKg, "kg"],
-    ["Packaged product", sim.downstream.packagedKg, pythonBaseline.packagedKg, "kg"],
-    ["Process complete", sim.totalTimeH, processTarget, "h"],
-    ["Seed agitation", sim.energy.seedAgitationKwh, pythonBaseline.seedAgitationKwh, "kWh"],
-    ["Production agitation", sim.energy.productionAgitationKwh, pythonBaseline.productionAgitationKwh, "kWh"],
-    ["Steam utility", sim.utility.steamKg, steamTarget, "kg"],
-    ["Chilled water utility", sim.utility.chilledWaterKg, pythonBaseline.chilledWaterKg, "kg"],
+    ["Prepared medium", sim.medium.mediumKg, mainReference.mediaKg, "kg"],
+    ["Sterile filtration volume", sim.medium.sterileVolumeL, heat ? 10000 : mainReference.sterileVolumeL, "L"],
+    ["Heat sterilization volume", sim.medium.heatVolumeL, heat ? 10000 : mainReference.heatVolumeL, "L"],
+    ["Production biomass", sim.reaction.biomassKg, mainReference.biomassKg, "kg"],
+    ["Packaged product", sim.downstream.packagedKg, mainReference.packagedKg, "kg"],
+    ["Process endpoint (calibrated)", sim.totalTimeH, heat ? mainReference.processCompleteH5050 : mainReference.processCompleteH, "h"],
+    ["Seed agitation", sim.energy.seedAgitationKwh, mainReference.seedAgitationKwh, "kWh"],
+    ["Production agitation", sim.energy.productionAgitationKwh, mainReference.productionAgitationKwh, "kWh"],
   ].map(([label, live, paperReference, unit]) => {
     const diff = live - paperReference;
     const tolerance = Math.max(Math.abs(paperReference) * 0.002, unit === "h" ? 0.5 : 0.05);
@@ -1815,7 +1929,11 @@ function formatDelta(item) {
 
 function renderReferenceValues(sim) {
   const comparisons = referenceComparisons(sim);
-  document.getElementById("referenceStatus").textContent = `${comparisons.length} paper values`;
+  document.getElementById("referenceStatus").textContent = comparisons.length
+    ? `${scenarioTitle(sim)} · descriptive deltas` : "No matching full-sequence reference";
+  document.getElementById("table8Reference").textContent = sim.referenceUtilities
+    ? `Decoding, Table 8 · ${sim.params.preset === "local" ? "local cooled bulk" : scenarioTitle(sim)}. Reported steam ${fmt(sim.referenceUtilities.steamKg, 2)} kg, chilled water ${fmt(sim.referenceUtilities.chilledWaterKg, 2)} kg. Separate from duty estimates.`
+    : "";
   referenceDeltaStrip.innerHTML = comparisons.slice(0, 5).map((item) => `
     <div class="reference-pill ${item.withinTolerance ? "near" : "offset"}">
       <span>${escapeHtml(item.label)}</span>
@@ -1880,7 +1998,7 @@ function renderStageCards(sim) {
   const dspCards = [
     { id: "P-17", name: "Centrifuge", value: fmtKg(sim.downstream.productMassAfterCentrifuge), accent: "var(--green)" },
     { id: "P-21", name: "Wash", value: fmtKg(sim.downstream.washedProductKg), accent: "var(--amber)" },
-    { id: "P-23", name: "Fill", value: `${fmt(sim.downstream.packageUnits, 0)} packs`, accent: "var(--blue)" },
+    { id: "P-23", name: "Fill", value: `${formatValue(sim.downstream.packageUnits)} pack equiv.`, accent: "var(--blue)" },
   ];
   const cards = sim.stages.map((stage) => ({
     id: stage.id,
@@ -1973,18 +2091,22 @@ function pfdNodes(sim) {
     { key: "st101", id: "ST-101", label: "Sterilizer", type: "heater", phase: "media", x: 0.19, y: 0.36, value: `${fmt(sim.energy.mediaHeatKwh, 0)} kWh` },
     { key: "mx101", id: "MX-101", label: "Medium mixer", type: "mixer", phase: "media", x: 0.46, y: 0.27, value: "Reaction 1" },
     { key: "v110", id: "V-110", label: "Cold store", type: "tank", phase: "media", x: 0.60, y: 0.27, value: "4 C" },
-    { key: "sfr101", id: "SFR-101", label: "Shake flask", type: "flask", phase: "seed", x: 0.06, y: 0.58, value: "0.1 L" },
-    { key: "sfr102", id: "SFR-102", label: "Shake flask", type: "flask", phase: "seed", x: 0.19, y: 0.58, value: "1.6 L" },
-    { key: "rbs101", id: "RBS-101", label: "Wave bag", type: "wave", phase: "seed", x: 0.32, y: 0.58, value: "25 L" },
-    { key: "rbs102", id: "RBS-102", label: "Wave bag", type: "wave", phase: "seed", x: 0.45, y: 0.58, value: "250 L" },
-    { key: "br101", id: "BR-101", label: "Seed STR", type: "reactor", phase: "seed", x: 0.58, y: 0.58, value: "2,000 L" },
-    { key: "br102", id: sim.finalStage.id, label: "Production STR", type: "reactor", phase: "production", x: 0.76, y: 0.58, value: `${fmtKg(sim.reaction.biomassKg)}` },
-    { key: "pm103", id: "PM-103", label: "Transfer pump", type: "pump", phase: "clarification", x: 0.06, y: 0.82, value: "4,000 L/h" },
+    ...sim.stages.map((stage, index) => ({
+      key: stageDeviceKey(stage),
+      id: stage.id,
+      label: stage.name,
+      type: { Flask: "flask", Wave: "wave", STR: "reactor" }[stage.type],
+      phase: stage.isFinal ? "production" : "seed",
+      x: stage.isFinal ? 0.76 : 0.06 + index * 0.13,
+      y: 0.58,
+      value: `${fmt(stage.volumeL, stage.volumeL < 2 ? 1 : 0)} L`,
+    })),
+    { key: "pm103", id: "PM-103", label: "Transfer pump", type: "pump", phase: "clarification", x: 0.06, y: 0.82, value: `${fmt(sim.finalStage.transferOut.flowLh)} L/h` },
     { key: "hx101", id: "HX-101", label: "Broth cooler", type: "exchanger", phase: "clarification", x: 0.19, y: 0.82, value: "37 -> 25 C" },
     { key: "ds101", id: "DS-101", label: "Disk stack", type: "centrifuge", phase: "clarification", x: 0.32, y: 0.82, value: `${fmt(sim.params.recovery * 100, 1)}% rec.` },
     { key: "wsh101", id: "WSH-101", label: "Washer", type: "wash", phase: "washing", x: 0.47, y: 0.82, value: `${fmt(sim.params.bufferVolumeL)} L buffer` },
-    { key: "xd101", id: "XD-101", label: "Extruder", type: "extruder", phase: "extrusion", x: 0.62, y: 0.82, value: "200 rpm" },
-    { key: "fl101", id: "FL-101", label: "Filler", type: "filler", phase: "packaging", x: 0.78, y: 0.82, value: `${fmt(sim.downstream.packageUnits, 0)} packs` },
+    { key: "xd101", id: "XD-101", label: "Extruder", type: "extruder", phase: "extrusion", x: 0.62, y: 0.82, value: "10.8 → 4 °C" },
+    { key: "fl101", id: "FL-101", label: "Filler", type: "filler", phase: "packaging", x: 0.78, y: 0.82, value: `${formatValue(sim.downstream.packageUnits)} pack equiv.` },
     { key: "de103", id: "DE-103", label: "Waste filter", type: "filter", phase: "clarification", x: 0.32, y: 0.96, value: "waste" },
     { key: "v103", id: "V-103", label: "Waste tank", type: "wasteTank", phase: "clarification", x: 0.47, y: 0.96, value: "S-156" },
   ];
@@ -1993,15 +2115,7 @@ function pfdNodes(sim) {
 function activePfdNodeKey(sim, currentTime) {
   if (currentTime <= sim.timing.mediaPrepH) return "mx101";
   const activeStage = sim.stages.find((stage) => currentTime >= stage.startTimeH && currentTime <= stage.endTimeH);
-  if (activeStage) {
-    return {
-      "SFR-101": "sfr101",
-      "SFR-102": "sfr102",
-      "RBS-101": "rbs101",
-      "RBS-102": "rbs102",
-      "BR-101": "br101",
-    }[activeStage.id] || "br102";
-  }
+  if (activeStage) return stageDeviceKey(activeStage);
   return {
     clarification: "ds101",
     washing: "wsh101",
@@ -2052,48 +2166,82 @@ function drawPfdZones(ctx, rect, topPad, innerH, activePhase) {
   ctx.restore();
 }
 
-function drawPfdStreams(ctx, byKey, sim, scale) {
-  const streams = [
-    ["v101", "de102", "media", `${fmt(sim.medium.sterileVolumeL)} L`],
-    ["de102", "de101", "media", "filtered"],
-    ["de101", "mx101", "media", "sensitive"],
-    ["v102", "st101", "media", `${fmt(sim.medium.heatVolumeL)} L`],
-    ["st101", "mx101", "energy", "121 C"],
-    ["mx101", "v110", "media", fmtKg(sim.medium.mediumKg)],
-    ["v110", "sfr101", "media", "cold medium"],
-    ["sfr101", "sfr102", "cells", "seed"],
-    ["sfr102", "rbs101", "cells", "seed"],
-    ["rbs101", "rbs102", "cells", "seed"],
-    ["rbs102", "br101", "cells", "seed"],
-    ["br101", "br102", "cells", "inoculum"],
-    ["br102", "pm103", "cells", "S-145"],
-    ["pm103", "hx101", "cells", "broth"],
-    ["hx101", "ds101", "energy", "cooled"],
-    ["ds101", "wsh101", "cells", "product"],
-    ["wsh101", "xd101", "cells", "washed"],
-    ["xd101", "fl101", "product", "extrudate"],
-    ["ds101", "de103", "waste", "S-156"],
-    ["de103", "v103", "waste", "filtered waste"],
-  ];
-  streams.forEach(([fromKey, toKey, kind, label]) => {
-    drawPfdStream(ctx, byKey[fromKey], byKey[toKey], kind, label, scale);
+function drawPfdStreams(ctx, byKey, sim, scale, drawEdge = drawPfdStream) {
+  const labels = {
+    "s-filtered": "filtered",
+    "s-polished": "polished",
+    "s-sterile-heat": "35 °C",
+    "s-broth": "S-145",
+    "s-pumped-broth": "broth",
+    "s-cool-broth": "cooled",
+    "s-clarified": "product",
+    "s-washed": "washed",
+    "s-extruded": "extrudate",
+    "s-depleted": "S-147",
+    "s-depleted-store": "clarified",
+  };
+  streamCatalog(sim).forEach((item) => {
+    if (!item.fromKey || !item.toKey) return;
+    const label = labels[item.key] ?? (item.category === "cells"
+      ? item.toKey === "br102" ? "inoculum" : "seed"
+      : item.value);
+    drawEdge(ctx, byKey[item.fromKey], byKey[item.toKey], item.category, label, scale, item);
   });
 }
 
-function drawPfdExternalStreams(ctx, byKey, sim, scale) {
-  const br = byKey.br102;
-  const washer = byKey.wsh101;
-  const filler = byKey.fl101;
-  if (!br || !washer || !filler) return;
-  drawExternalPfdStream(ctx, { x: br.x, y: br.y - br.h * 1.15 }, pfdPort(br, "top"), "utility", `O2 / air ${fmt(sim.reaction.oxygenKg, 0)} kg`, scale);
-  drawExternalPfdStream(ctx, pfdPort(br, "top"), { x: br.x + br.w * 1.6, y: br.y - br.h * 1.08 }, "waste", `CO2 ${fmt(sim.reaction.co2Kg, 0)} kg`, scale);
-  drawExternalPfdStream(ctx, { x: washer.x, y: washer.y - washer.h * 1.2 }, pfdPort(washer, "top"), "utility", `${fmt(sim.params.bufferVolumeL)} L buffer`, scale);
-  drawExternalPfdStream(ctx, { x: filler.x, y: filler.y - filler.h * 1.1 }, pfdPort(filler, "top"), "utility", `${fmt(sim.downstream.containerKg, 0)} kg containers`, scale);
-  drawExternalPfdStream(ctx, pfdPort(filler, "right"), { x: filler.x + filler.w * 1.65, y: filler.y }, "product", fmtKg(sim.downstream.packagedKg), scale);
+// Each external stream uses the same stream record as the catalog and exports.
+const pfdExternalRoutes = {
+  "s-o2": { side: "top", offset: [0.34, 0], endpoint: [0.99, -0.96], label: item => `O₂ ${item.value}` },
+  "s-co2": { side: "right", endpoint: [1.73, 0], label: item => `CO₂ ${item.value}` },
+  "s-buffer": { side: "top", endpoint: [0, -1.32], label: item => `${item.value} buffer` },
+  "s-wash-waste": { side: "bottom", endpoint: [1.10, 0.79], label: () => "S-154" },
+  "s-liquid-out": { side: "right", endpoint: [1.93, 0], label: () => "S-156" },
+  "s-captured": { side: "left", endpoint: [-2.04, 0], label: () => "Captured solids" },
+  "s-containers": { side: "top", endpoint: [0, -1.12], label: item => `${item.value} containers` },
+  "s-filling-residual": { side: "bottom", endpoint: [0, 1.18], label: () => "Filling residual" },
+  "s-packaged": { side: "right", endpoint: [1.73, 0] },
+};
+
+function drawPfdExternalStreams(ctx, byKey, sim, scale, drawEdge = drawExternalPfdStream) {
+  streamCatalog(sim).forEach((item) => {
+    if (item.fromKey && item.toKey) return;
+    const route = pfdExternalRoutes[item.key];
+    const node = byKey[item.fromKey || item.toKey];
+    const port = pfdPort(node, route.side);
+    const [dx, dy] = route.offset || [0, 0];
+    const [x, y] = route.endpoint;
+    const internal = { x: port.x + dx * node.w, y: port.y + dy * node.h };
+    const external = { x: node.x + x * node.w, y: node.y + y * node.h };
+    const [start, end] = item.fromKey ? [internal, external] : [external, internal];
+    drawEdge(ctx, start, end, item.category, route.label?.(item) ?? item.value, scale, item);
+  });
 }
 
-function drawPfdStream(ctx, from, to, kind, label, scale) {
+function drawPfdStream(ctx, from, to, kind, label, scale, item) {
   if (!from || !to) return;
+  if (item.fromKey === "v110") {
+    const start = pfdPort(from, "bottom");
+    const end = pfdPort(to, "top");
+    const headerY = end.y - 32 * scale;
+    drawPfdPolyline(ctx, [start, { x: start.x, y: headerY }, { x: end.x, y: headerY }, end], kind, scale);
+    drawStreamLabel(ctx, label, end.x, end.y - 15 * scale, scale);
+    return;
+  }
+  if (item.key === "s-broth") {
+    const start = pfdPort(from, "bottom");
+    const end = pfdPort(to, "top");
+    const laneY = start.y + (end.y - start.y) * 0.33;
+    drawPfdPolyline(ctx, [start, { x: start.x, y: laneY }, { x: end.x, y: laneY }, end], kind, scale);
+    drawStreamLabel(ctx, label, (start.x + end.x) / 2, laneY - 5 * scale, scale);
+    return;
+  }
+  if (item.key === "s-depleted") {
+    const start = pfdPort(from, "bottom");
+    const end = pfdPort(to, "top");
+    drawPfdPolyline(ctx, [start, end], kind, scale);
+    drawStreamLabel(ctx, label, start.x + 29 * scale, (start.y + end.y) / 2, scale);
+    return;
+  }
   const start = pfdPort(from, "right");
   const end = pfdPort(to, "left");
   const midX = (start.x + end.x) / 2;
@@ -2172,6 +2320,7 @@ function drawPfdNode(ctx, node, state) {
   ctx.fillStyle = active ? "#ffffff" : "rgba(255,255,255,0.92)";
   ctx.fill();
   ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
   ctx.strokeStyle = active ? pfdColor(node.phase) : phaseActive ? `${pfdColor(node.phase)}88` : "rgba(23,23,28,0.16)";
   ctx.lineWidth = active ? 2.4 : 1.2;
   ctx.stroke();
@@ -2398,7 +2547,7 @@ function drawPfdLegend(ctx, rect) {
     ["waste", "waste / vent"],
     ["product", "product"],
   ];
-  const width = 156;
+  const width = 206;
   const x = rect.width - width - 24;
   const y = 18;
   ctx.save();
@@ -2412,7 +2561,7 @@ function drawPfdLegend(ctx, rect) {
   items.forEach((item, index) => {
     const row = Math.floor(index / 2);
     const col = index % 2;
-    const lx = x + 12 + col * 74;
+    const lx = x + 12 + col * 96;
     const ly = y + 17 + row * 16;
     ctx.strokeStyle = pfdColor(item[0]);
     ctx.lineWidth = 2;
@@ -2446,13 +2595,13 @@ function roundRect(ctx, x, y, width, height, radius) {
 
 function timelineMetricCatalog() {
   return [
-    { key: "cells", field: "growthIndex", label: "log10 cells", color: ciPalette.cells },
-    { key: "biomass", field: "biomass", label: "biomass kg", color: ciPalette.product },
-    { key: "energy", field: "energy", label: "cumulative kWh", color: ciPalette.media },
-    { key: "medium", field: "medium", label: "medium kg", color: ciPalette.utility },
-    { key: "oxygen", field: "oxygen", label: "O2 kg", color: ciPalette.energy },
-    { key: "co2", field: "co2", label: "CO2 kg", color: ciPalette.waste },
-    { key: "utilityWater", field: "utilityWater", label: "utility water kg", color: "#5e6a75" },
+    { key: "cells", column: "cells", field: "growthIndex", label: "log10 cells", color: ciPalette.cells },
+    { key: "biomass", column: "biomass_kg", field: "biomass", label: "biomass kg", color: ciPalette.product },
+    { key: "energy", column: "cumulative_energy_kwh", field: "energy", label: "cumulative kWh", color: ciPalette.media },
+    { key: "medium", column: "prepared_medium_kg", field: "medium", label: "medium kg", color: ciPalette.utility },
+    { key: "oxygen", column: "cumulative_oxygen_kg", field: "oxygen", label: "O2 kg", color: ciPalette.energy },
+    { key: "co2", column: "cumulative_co2_kg", field: "co2", label: "CO2 kg", color: ciPalette.waste },
+    { key: "utilityWater", column: "cumulative_cooling_equivalent_5k_kg", field: "coolingEquivalent5KKg", label: "Cooling equivalent at 5 K (kg)", color: "#5e6a75" },
   ];
 }
 
@@ -2468,7 +2617,7 @@ function drawTimeline(sim, currentTime) {
   ctx.clearRect(0, 0, rect.width, rect.height);
   const padL = 58;
   const padR = 58;
-  const padT = 34;
+  const padT = 50;
   const selectedKeys = selectedTimelineMetrics();
   const selectedMetrics = timelineMetricCatalog().filter((metric) => selectedKeys.includes(metric.key));
   const estimatedLegendCols = rect.width > 760 ? 4 : rect.width > 560 ? 3 : rect.width > 420 ? 2 : 1;
@@ -2493,7 +2642,7 @@ function drawTimeline(sim, currentTime) {
       ctx.fillStyle = "rgba(17,24,39,0.54)";
       ctx.font = `700 10px ${canvasFontFamily}`;
       ctx.textAlign = "center";
-      ctx.fillText(segment.label, x0 + (x1 - x0) / 2, padT - 10);
+      ctx.fillText(segment.label, x0 + (x1 - x0) / 2, padT - 9);
     }
   });
 
@@ -2518,7 +2667,7 @@ function drawTimeline(sim, currentTime) {
   });
 
   selectedMetrics.forEach((metric) => {
-    const maxValue = Math.max(...chartPoints.map((point) => Math.abs(point[metric.field] || 0)), 1);
+    const maxValue = Math.max(...chartPoints.map((point) => Math.abs(point[metric.field] || 0))) || 1;
     drawLine(ctx, chartPoints, padL, padT, w, h, sim.totalTimeH, maxValue, metric.field, metric.color);
   });
 
@@ -2536,12 +2685,16 @@ function drawTimeline(sim, currentTime) {
   ctx.fillText(`${fmt(currentTime, 1)} h · ${currentPhaseLabel(sim, currentTime)}`, Math.min(x + 8, rect.width - 230), padT + 18);
   ctx.fillStyle = "rgba(16,20,24,0.62)";
   const topLabels = selectedMetrics.slice(0, 2).map((metric) => {
-    const maxValue = Math.max(...chartPoints.map((point) => Math.abs(point[metric.field] || 0)), 1);
+    const maxValue = Math.max(...chartPoints.map((point) => Math.abs(point[metric.field] || 0))) || 1;
     return `${metric.label} max ${metric.key === "cells" ? fmt(maxValue, 1) : fmt(maxValue, 0)}`;
   });
-  ctx.fillText(topLabels.join(" · ") || `${scientific(sim.finalStage.endCells)} final cells`, padL, padT - 12);
+  const totalLabel = `total ${fmt(sim.totalTimeH, 2)} h`;
+  const summaryWidth = w - ctx.measureText(totalLabel).width - 12;
+  const summary = topLabels.join(" · ") || `${scientific(sim.finalStage.endCells)} final cells`;
+  const compactSummary = ctx.measureText(summary).width <= summaryWidth ? summary : topLabels[0] || summary;
+  ctx.fillText(compactSummary, padL, padT - 28, summaryWidth);
   ctx.textAlign = "right";
-  ctx.fillText(`total ${fmt(sim.totalTimeH, 2)} h`, padL + w, padT - 12);
+  ctx.fillText(totalLabel, padL + w, padT - 28);
 
   const legendCols = Math.max(1, Math.min(4, Math.floor(w / 170)));
   selectedMetrics.forEach((metric, index) => {
@@ -2583,21 +2736,39 @@ function drawLine(ctx, points, padX, padY, w, h, totalTime, maxValue, key, color
   ctx.fill();
 }
 
+function exportContext(sim) {
+  return {
+    schemaVersion: 2,
+    parameters: sim.params,
+    modelScope,
+    warnings: sim.warnings,
+    massBalance: sim.massBalance,
+    referenceUtilities: sim.referenceUtilities,
+  };
+}
+
 function downloadDataPackage(sim) {
   const devices = deviceCatalog(sim);
   const streams = streamCatalog(sim);
   const equationsList = allEquationEntries(sim);
   return {
+    ...exportContext(sim),
     summary: {
       model: modelName,
-      scenario: presetConfig[currentPreset].title,
-      preset: currentPreset,
+      scenario: scenarioTitle(sim),
+      preset: sim.params.preset,
       generated_at: new Date().toISOString(),
       final_str_volume_L: sim.params.finalVolumeL,
-      peak_vcd_cells_mL: sim.params.peakVcd,
+      target_total_cells_mL: sim.params.peakVcd,
+      achieved_total_cells_mL: sim.achievedDensity,
+      recovered_biomass_kg: sim.downstream.productBiomassKg,
+      medium_L_per_recovered_kg: sim.params.finalVolumeL / sim.downstream.productBiomassKg,
+      selected_kwh_per_recovered_kg: sim.energy.totalEnergyKwh / sim.downstream.productBiomassKg,
+      actual_wash_biomass_fraction: sim.downstream.actualWashBiomassFraction,
+      reference_yield_exceeded: sim.reaction.referenceYieldExceeded,
       packaged_product_kg: sim.downstream.packagedKg,
-      paper_reported_ds102_kg: paperReportedProduct.packagedKg,
-      paper_reported_ds102_entities: paperReportedProduct.entities,
+      main_reference_ds102_kg: paperReportedProduct.packagedKg,
+      main_reference_ds102_entities: paperReportedProduct.entities,
       filled_bulk_product_kg: sim.downstream.filledBulkProductKg,
       filling_calibration_kg: sim.downstream.fillingCalibrationKg,
       biomass_kg: sim.reaction.biomassKg,
@@ -2669,12 +2840,13 @@ function downloadDataPackage(sim) {
       prepared_medium_kg: point.medium,
       cumulative_oxygen_kg: point.oxygen,
       cumulative_co2_kg: point.co2,
-      cumulative_utility_water_kg: point.utilityWater,
+      cumulative_cooling_equivalent_5k_kg: point.coolingEquivalent5KKg,
     })),
     timelineVariableCatalog: timelineMetricCatalog().map((metric) => ({
       key: metric.key,
       label: metric.label,
-      exported_column: metric.field === "growthIndex" ? "cells" : metric.field,
+      exported_column: metric.column,
+      plot_transform: metric.key === "cells" ? "log10(max(cells, 1))" : "identity",
     })),
     referenceComparisons: referenceComparisons(sim),
     plantIntelligence: plantInsights(sim),
@@ -2689,6 +2861,10 @@ function downloadDataPackage(sim) {
 
 function dataForExport(scope = "full") {
   const sim = simulation || simulate();
+  return { ...exportContext(sim), ...exportSelection(sim, scope) };
+}
+
+function exportSelection(sim, scope) {
   const deviceKey = scope.startsWith("device-") ? scope.replace("device-", "") : null;
   const streamKey = scope.startsWith("stream-") ? scope.replace("stream-", "") : null;
   const nodeKey = scope.startsWith("node-") ? scope.replace("node-", "") : null;
@@ -2701,8 +2877,8 @@ function dataForExport(scope = "full") {
       generatedAt: new Date().toISOString(),
       scope,
       type: "equipment",
-      preset: currentPreset,
-      scenarioTitle: presetConfig[currentPreset].title,
+      preset: sim.params.preset,
+      scenarioTitle: scenarioTitle(sim),
       equipment: device,
       connectedStreams: streams.filter((item) => item.fromKey === deviceKey || item.toKey === deviceKey),
       processStep: device?.step,
@@ -2717,8 +2893,8 @@ function dataForExport(scope = "full") {
       generatedAt: new Date().toISOString(),
       scope,
       type: "stream",
-      preset: currentPreset,
-      scenarioTitle: presetConfig[currentPreset].title,
+      preset: sim.params.preset,
+      scenarioTitle: scenarioTitle(sim),
       stream: streamItem,
       connectedEquipment: devices.filter((item) => item.key === streamItem?.fromKey || item.key === streamItem?.toKey),
       equations: streamItem ? streamEquations(streamItem, sim) : [],
@@ -2730,8 +2906,8 @@ function dataForExport(scope = "full") {
     return {
       generatedAt: new Date().toISOString(),
       scope,
-      preset: currentPreset,
-      scenarioTitle: presetConfig[currentPreset].title,
+      preset: sim.params.preset,
+      scenarioTitle: scenarioTitle(sim),
       processStep: step,
       parameters: sim.params,
     };
@@ -2742,8 +2918,8 @@ function dataForExport(scope = "full") {
     return {
       generatedAt: new Date().toISOString(),
       scope,
-      preset: currentPreset,
-      scenarioTitle: presetConfig[currentPreset].title,
+      preset: sim.params.preset,
+      scenarioTitle: scenarioTitle(sim),
       stage: stage || dspStep,
       parameters: sim.params,
     };
@@ -2751,8 +2927,8 @@ function dataForExport(scope = "full") {
   const report = {
     generatedAt: new Date().toISOString(),
     scope,
-    preset: currentPreset,
-    scenarioTitle: presetConfig[currentPreset].title,
+    preset: sim.params.preset,
+    scenarioTitle: scenarioTitle(sim),
     parameters: sim.params,
     medium: sim.medium,
     stages: sim.stages,
@@ -2776,7 +2952,7 @@ function dataForExport(scope = "full") {
   };
   if (scope === "parameters") return { parameters: report.parameters };
   if (scope === "equations") return { equations: report.equations };
-  if (scope === "streams") return { medium: report.medium, reaction: report.reaction, downstream: report.downstream };
+  if (scope === "streams") return { streams: report.streams, medium: report.medium, reaction: report.reaction, downstream: report.downstream };
   if (scope === "timeline") return { timeline: sim.timeline, timing: sim.timing };
   if (scope === "summary") {
     return {
@@ -2826,14 +3002,15 @@ function flattenExportRows(value, prefix, rows) {
 function toMarkdown(scope = "full") {
   const sim = simulation || simulate();
   const data = dataForExport(scope);
-  if (data.equipment) return equipmentMarkdown(data);
-  if (data.stream) return streamMarkdown(data);
+  if (data.type === "equipment") return equipmentMarkdown(data);
+  if (data.type === "stream") return streamMarkdown(data);
   if (data.processStep) return stepMarkdown(data.processStep, data);
   if (data.stage) {
     return [
       `# ${modelName} Stage Report`,
       "",
       `Scenario: ${data.scenarioTitle}`,
+    ...data.warnings.map(text => `**${text}**`),
       `Scope: ${data.scope}`,
       "",
       "```json",
@@ -2847,11 +3024,13 @@ function toMarkdown(scope = "full") {
   return [
     `# ${modelName} Process Report`,
     "",
-    `Scenario: ${presetConfig[currentPreset].title}`,
+    `Scenario: ${scenarioTitle(sim)}`,
     `Final volume: ${fmt(sim.params.finalVolumeL)} L`,
-    `Peak VCD: ${scientific(sim.params.peakVcd)} cells/mL`,
+    `Target total density: ${scientific(sim.params.peakVcd)} cells/mL`,
+    ...sim.warnings.map(text => `**${text}**`),
+    ...modelScope.map(text => `- ${text}`),
     `Packaged product: ${fmtKg(sim.downstream.packagedKg)}`,
-    `Total energy estimate: ${fmt(sim.energy.totalEnergyKwh, 1)} kWh`,
+    `Selected thermal and agitation duties: ${fmt(sim.energy.totalEnergyKwh, 1)} kWh`,
     `Time balance: ${fmt(sim.timing.mediaPrepH, 2)} h media + ${fmt(sim.timing.seedTrainH, 2)} h seed + ${fmt(sim.timing.productionH, 2)} h production + ${fmt(sim.timing.downstreamH, 2)} h downstream + ${fmt(sim.timing.closeoutH, 2)} h closeout = ${fmt(sim.timing.sumH, 2)} h`,
     "",
     "## Equations",
@@ -2883,6 +3062,7 @@ function equipmentMarkdown(data) {
     `# ${item.id} ${item.title}`,
     "",
     `Scenario: ${data.scenarioTitle}`,
+    ...data.warnings.map(text => `**${text}**`),
     `Type: ${item.type}`,
     `Process step: ${item.step?.title || item.stepKey}`,
     `Current value: ${item.value}`,
@@ -2918,6 +3098,7 @@ function streamMarkdown(data) {
     `# ${item.title}`,
     "",
     `Scenario: ${data.scenarioTitle}`,
+    ...data.warnings.map(text => `**${text}**`),
     `Route: ${item.from} -> ${item.to}`,
     `Category: ${item.category}`,
     `Current value: ${item.value}`,
@@ -2946,7 +3127,8 @@ function stepMarkdown(step, data = {}) {
   return [
     `# ${step.badge} ${step.title}`,
     "",
-    `Scenario: ${data.scenarioTitle || presetConfig[currentPreset].title}`,
+    `Scenario: ${data.scenarioTitle || scenarioTitle(simulation)}`,
+    ...(data.warnings || []).map(text => `**${text}**`),
     `Unit: ${step.unit}`,
     `Current value: ${step.value}`,
     "",
@@ -3016,7 +3198,7 @@ function completeHtmlReport() {
     .map((item) => `<tr><td>${escapeHtml(item.key)}</td><td>${escapeHtml(formatValue(item.value))}</td></tr>`)
     .join("");
   const timelineHtml = dataPack.timelineTable
-    .map((item) => `<tr><td>${escapeHtml(formatValue(item.time_h))}</td><td>${escapeHtml(item.stage)}</td><td>${escapeHtml(formatValue(item.cells))}</td><td>${escapeHtml(formatValue(item.biomass_kg))}</td><td>${escapeHtml(formatValue(item.cumulative_energy_kwh))}</td><td>${escapeHtml(formatValue(item.prepared_medium_kg))}</td><td>${escapeHtml(formatValue(item.cumulative_oxygen_kg))}</td><td>${escapeHtml(formatValue(item.cumulative_co2_kg))}</td><td>${escapeHtml(formatValue(item.cumulative_utility_water_kg))}</td></tr>`)
+    .map((item) => `<tr><td>${escapeHtml(formatValue(item.time_h))}</td><td>${escapeHtml(item.stage)}</td><td>${escapeHtml(formatValue(item.cells))}</td><td>${escapeHtml(formatValue(item.biomass_kg))}</td><td>${escapeHtml(formatValue(item.cumulative_energy_kwh))}</td><td>${escapeHtml(formatValue(item.prepared_medium_kg))}</td><td>${escapeHtml(formatValue(item.cumulative_oxygen_kg))}</td><td>${escapeHtml(formatValue(item.cumulative_co2_kg))}</td><td>${escapeHtml(formatValue(item.cumulative_cooling_equivalent_5k_kg))}</td></tr>`)
     .join("");
   const equipmentHtml = devices
     .map((device) => `
@@ -3075,14 +3257,18 @@ function completeHtmlReport() {
 <body>
   <main>
     <h1>${escapeHtml(modelName)} Process Export</h1>
-    <p>${escapeHtml(presetConfig[currentPreset].title)} · generated ${escapeHtml(report.generatedAt)}</p>
+    ${sim.warnings.map(text => `<p><strong>${escapeHtml(text)}</strong></p>`).join("")}
+    <ul>${modelScope.map(text => `<li>${escapeHtml(text)}</li>`).join("")}</ul>
+    <p>${escapeHtml(scenarioTitle(sim))} · generated ${escapeHtml(report.generatedAt)}</p>
     <div class="grid">
       <div class="metric"><span>Packaged mass</span><strong>${escapeHtml(fmtKg(sim.downstream.packagedKg))}</strong></div>
       <div class="metric"><span>Biomass</span><strong>${escapeHtml(fmtKg(sim.reaction.biomassKg))}</strong></div>
-      <div class="metric"><span>Energy</span><strong>${escapeHtml(fmt(sim.energy.totalEnergyKwh, 0))} kWh</strong></div>
+      <div class="metric"><span>Selected duties</span><strong>${escapeHtml(fmt(sim.energy.totalEnergyKwh, 2))} kWh</strong></div>
       <div class="metric"><span>Process time</span><strong>${escapeHtml(fmt(sim.totalTimeH, 1))} h</strong></div>
     </div>
     <section>
+      <h2>Current inputs and mass balance (kg)</h2>
+      <pre>${escapeHtml(JSON.stringify({ parameters: sim.params, massBalance: sim.massBalance }, null, 2))}</pre>
       <h2>Global equations</h2>
       <ul>${equationsHtml}</ul>
     </section>
@@ -3107,10 +3293,12 @@ function completeHtmlReport() {
     </section>
     <section>
       <h2>Timeline table</h2>
-      <table><thead><tr><th>Time h</th><th>Stage</th><th>Cells</th><th>Biomass kg</th><th>Cumulative kWh</th><th>Medium kg</th><th>O2 kg</th><th>CO2 kg</th><th>Utility water kg</th></tr></thead><tbody>${timelineHtml}</tbody></table>
+      <table><thead><tr><th>Time h</th><th>Stage</th><th>Cells</th><th>Biomass kg</th><th>Cumulative kWh</th><th>Medium kg</th><th>O2 kg</th><th>CO2 kg</th><th>Cooling equivalent at 5 K (kg)</th></tr></thead><tbody>${timelineHtml}</tbody></table>
     </section>
     <section>
-      <h2>Paper reference values</h2>
+      <h2>Decoding references</h2>
+      ${sim.referenceUtilities ? `<p>Table 8 (kg), ${sim.params.preset === "local" ? "local cooled bulk" : scenarioTitle(sim)}</p><pre>${escapeHtml(JSON.stringify(sim.referenceUtilities, null, 2))}</pre>` : ""}
+      ${referenceHtml ? "" : "<p>No matching full-sequence reference.</p>"}
       <table><thead><tr><th>Value</th><th>Live app</th><th>Paper reference</th><th>Delta</th></tr></thead><tbody>${referenceHtml}</tbody></table>
     </section>
     <section>
@@ -3161,6 +3349,7 @@ function detailHtmlReport(scope) {
 <body>
   <main>
     <h1>${escapeHtml(title)}</h1>
+    ${data.warnings.map(text => `<p><strong>${escapeHtml(text)}</strong></p>`).join("")}
     <p>${escapeHtml(data.scenarioTitle)} · generated ${escapeHtml(data.generatedAt)}</p>
     <section>
       <h2>Physical properties</h2>
@@ -3209,6 +3398,7 @@ function stepHtmlReport(stepKey) {
 <body>
   <main>
     <h1>${escapeHtml(step.badge)} · ${escapeHtml(step.title)}</h1>
+    ${data.warnings.map(text => `<p><strong>${escapeHtml(text)}</strong></p>`).join("")}
     <p>${escapeHtml(data.scenarioTitle)} · generated ${escapeHtml(data.generatedAt)}</p>
     <section>
       <h2>Unit and result</h2>
@@ -3526,7 +3716,9 @@ function stopPlayTimer() {
 function applyPreset(presetKey, resetTime = true) {
   if (!presetConfig[presetKey]) return;
   currentPreset = presetKey;
-  Object.entries(presetConfig[currentPreset].values).forEach(([id, value]) => {
+  selectedStepKey = "production";
+  selectedDetail = { type: "device", key: "br102" };
+  Object.entries(presetInputs(presetKey)).forEach(([id, value]) => {
     if (controls[id]) controls[id].value = String(value);
   });
   document.querySelectorAll(".preset-button").forEach((item) => {

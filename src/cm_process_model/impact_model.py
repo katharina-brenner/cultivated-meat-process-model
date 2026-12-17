@@ -1,4 +1,4 @@
-"""Energy, material, and CO₂ impact calculations based on Brenner et al. (2026)."""
+"""Reported utilities and partial impact indicators with documented boundaries."""
 
 from __future__ import annotations
 
@@ -6,14 +6,14 @@ from typing import Any
 
 from cm_process_model.brenner_data import load_brenner_reference
 from cm_process_model.plant_topology import build_plant_topology
+from cm_process_model.report_schema import REPORT_SCHEMA_VERSION
 
 
 def _co2_from_synthetic_air(air_kg: float, co2_mol_percent: float) -> float:
-    """Estimate CO₂ mass in synthetic air supply (5% mol CO₂, balance air)."""
-    mw_co2 = 44.01
-    mw_air = 28.84
-    co2_mass_fraction = (co2_mol_percent / 100) * mw_co2 / (
-        (co2_mol_percent / 100) * mw_co2 + (1 - co2_mol_percent / 100) * mw_air
+    """Estimate CO₂ mass in synthetic air supply (balance dry air)."""
+    co2_mol_fraction = co2_mol_percent / 100
+    co2_mass_fraction = co2_mol_fraction * 44.01 / (
+        co2_mol_fraction * 44.01 + (1 - co2_mol_fraction) * 28.84
     )
     return air_kg * co2_mass_fraction
 
@@ -22,79 +22,56 @@ def build_impact_summary(
     brenner: dict[str, Any] | None = None,
     factory: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    ref = brenner or load_brenner_reference()
-    plant = factory or build_plant_topology()
+    """Summarize the 90:10 reference using its matched baseline factory data.
+
+    A supplied reference or factory must match the bundled baseline data.
+    Use the flowsheet accounting report for custom or alternate scenarios.
+    """
+    reference = load_brenner_reference()
+    if brenner is not None and brenner != reference:
+        raise ValueError("The impact summary requires the published main 90:10 baseline reference.")
+    baseline_factory = build_plant_topology()
+    if factory is not None and factory != baseline_factory:
+        raise ValueError("The impact summary requires the published main 90:10 baseline factory.")
+    return _summarize_baseline(reference, baseline_factory)
+
+
+def _summarize_baseline(ref: dict[str, Any], plant: dict[str, Any]) -> dict[str, Any]:
     meta = ref["reference"]
     utils = ref["utilities_per_batch"]
     energy = ref["energy_per_batch"]
     footprint = ref["footprint_assumptions"]
     product_kg = float(meta["product_mass_kg_per_batch"])
     batch_h = float(meta["batch_duration_h"])
-
-    elec_kwh = float(energy["total_estimated_kWh"])
-    grid_factor = float(footprint["grid_emission_factor_kgCO2_per_kWh"])
-    steam_kg = float(utils["heating_cooling"]["steam_kg"])
-    steam_factor = float(footprint["steam_emission_factor_kgCO2_per_kg"])
-    syn_air = float(utils["aeration"]["synthetic_air_kg"])
-    co2_mol = float(utils["aeration"]["synthetic_air_CO2_mol_percent"])
-
-    co2_electricity = elec_kwh * grid_factor
-    co2_steam = steam_kg * steam_factor
-    co2_aeration_supply = _co2_from_synthetic_air(syn_air, co2_mol)
-    co2_metabolic_est = product_kg * 0.48  # ~0.48 kg CO₂/kg biomass (screening estimate)
-
-    total_co2 = co2_electricity + co2_steam + co2_aeration_supply + co2_metabolic_est
-
-    raw_materials = ref["raw_materials"]
-    media_components_kg = sum(
-        float(m["mass_kg_per_batch"]) for m in raw_materials if m["id"] != "inoculum"
-    )
     cip = utils["cip"]
     hc = utils["heating_cooling"]
+    aeration = utils["aeration"]
+    steam_kg = float(hc["steam_kg"])
+    supplied_co2 = _co2_from_synthetic_air(
+        float(aeration["synthetic_air_kg"]), float(aeration["synthetic_air_CO2_mol_percent"])
+    )
 
-    per_kg = product_kg if product_kg > 0 else 1.0
-
-    by_stage = [
-        {
-            "stage": "Media Preparation",
-            "electricity_kWh": float(energy["media_storage_cooling_kWh"]),
-            "steam_kg": steam_kg,
-            "water_kg": float(cip["water_kg"]) * 0.12,
-            "materials_kg": media_components_kg,
-            "co2_kg": float(energy["media_storage_cooling_kWh"]) * grid_factor + steam_kg * steam_factor,
-        },
-        {
-            "stage": "Cell Expansion",
-            "electricity_kWh": float(energy["cell_expansion_kWh"]),
-            "chilled_water_kg": float(hc["chilled_water_kg"]) * 0.85,
-            "synthetic_air_kg": syn_air,
-            "materials_kg": media_components_kg * 0.95,
-            "co2_kg": float(energy["cell_expansion_kWh"]) * grid_factor + co2_aeration_supply + co2_metabolic_est * 0.9,
-        },
-        {
-            "stage": "Downstream Processing",
-            "electricity_kWh": float(energy["dsp_estimated_kWh"]),
-            "chilled_water_kg": float(hc["chilled_water_kg"]) * 0.10,
-            "water_kg": float(cip["water_kg"]) * 0.05,
-            "materials_kg": float(cip["aws_kg"]) + float(cip["cws_kg"]) + float(cip["sws_kg"]),
-            "co2_kg": float(energy["dsp_estimated_kWh"]) * grid_factor,
-        },
-        {
-            "stage": "CIP / SIP Utilities",
-            "electricity_kWh": elec_kwh * 0.08,
-            "water_kg": float(cip["water_kg"]),
-            "aws_kg": float(cip["aws_kg"]),
-            "cws_kg": float(cip["cws_kg"]),
-            "sws_kg": float(cip["sws_kg"]),
-            "co2_kg": elec_kwh * 0.08 * grid_factor,
-        },
-    ]
+    raw_materials = ref["raw_materials"]
+    medium_inputs = [material for material in raw_materials if material["id"] != "inoculum"]
+    media_kg = sum(float(material["mass_kg_per_batch"]) for material in medium_inputs)
+    medium_water_kg = sum(
+        float(material["mass_kg_per_batch"]) for material in medium_inputs if material["id"] == "water"
+    )
+    simulation = plant.get("simulation", {})
+    culture_metadata = simulation.get("culture", {}).get("metadata", {})
+    waste_streams = {key: dict(value) for key, value in ref["outlet_streams"].items()}
+    depleted_medium = simulation.get("depleted_medium")
+    if depleted_medium is not None:
+        waste_streams["depleted_medium"]["modeled_mass_kg_per_batch"] = (
+            depleted_medium["components"].get("depleted_medium")
+        )
 
     return {
+        "schema_version": REPORT_SCHEMA_VERSION,
         "reference": meta,
-        "citation": ref["reference"]["citation"],
-        "doi": ref["reference"]["doi"],
-        "scenario": ref["reference"]["scenario"],
+        "citation": meta["citation"],
+        "doi": meta["doi"],
+        "scenario": meta["scenario"],
         "batch": {
             "duration_h": batch_h,
             "duration_days": round(batch_h / 24, 1),
@@ -102,49 +79,45 @@ def build_impact_summary(
             "product_entities": meta["product_entities_per_batch"],
         },
         "energy": {
-            "electricity_kWh_per_batch": elec_kwh,
-            "electricity_kWh_per_kg_product": round(elec_kwh / per_kg, 2),
-            "media_prep_kWh": float(energy["media_storage_cooling_kWh"]),
-            "cell_expansion_kWh": float(energy["cell_expansion_kWh"]),
-            "dsp_kWh": float(energy["dsp_estimated_kWh"]),
-            "breakdown": energy,
+            "electricity_kWh_per_batch": None,
+            "electricity_kWh_per_kg_product": None,
+            "media_storage_cooling_kWh": float(energy["media_storage_cooling_kWh"]),
+            "standalone_str_expansion_kWh": float(energy["standalone_str_expansion_kWh"]),
         },
         "materials": {
             "raw_materials": raw_materials,
-            "total_media_kg_per_batch": round(media_components_kg, 2),
+            "total_media_kg_per_batch": round(media_kg, 2),
             "cip_per_batch": cip,
-            "utilities_per_batch": {
-                **hc,
-                **utils["aeration"],
-            },
-            "water_consumptive_kg_per_batch": round(
-                float(raw_materials[0]["mass_kg_per_batch"]) + float(cip["water_kg"]), 1
-            ),
+            "utilities_per_batch": {**hc, **aeration},
+            "medium_water_kg_per_batch": medium_water_kg,
+            "medium_and_cip_rinse_water_kg_per_batch": medium_water_kg + float(cip["water_kg"]),
         },
         "co2": {
-            "total_kg_per_batch": round(total_co2, 1),
-            "total_kg_per_kg_product": round(total_co2 / per_kg, 3),
-            "electricity_kg": round(co2_electricity, 1),
-            "steam_kg": round(co2_steam, 1),
-            "aeration_supply_kg": round(co2_aeration_supply, 1),
-            "metabolic_est_kg": round(co2_metabolic_est, 1),
+            "total_kg_per_batch": None,
+            "total_kg_per_kg_product": None,
+            "steam_supply_estimate_kg": steam_kg * float(footprint["steam_emission_factor_kgCO2_per_kg"]),
+            "aeration_supply_kg": supplied_co2,
+            "modeled_production_co2_kg": culture_metadata.get("carbon_dioxide_generated_kg"),
             "assumptions": footprint,
         },
-        "by_stage": by_stage,
-        "waste_streams": ref["outlet_streams"],
-        "daily_product_kg": plant.get("daily_product_kg", 0),
-        "batches_per_year": round(365 * 24 / batch_h, 1) if batch_h else 0,
+        "by_stage": [
+            {"stage": "Media preparation", "medium_water_kg": medium_water_kg,
+             "medium_inputs_kg": media_kg},
+            {"stage": "Cleaning in place", "cip_rinse_water_kg": float(cip["water_kg"]),
+             "cip_solutions_kg": sum(float(cip[key]) for key in ("aws_kg", "cws_kg", "sws_kg"))},
+        ],
+        "waste_streams": waste_streams,
+        "batches_per_year": meta["batches_per_year"],
     }
 
 
 def build_export_bundle() -> dict[str, Any]:
     factory = build_plant_topology()
-    impact = build_impact_summary(factory=factory)
-    brenner = load_brenner_reference()
+    impact = _summarize_baseline(load_brenner_reference(), factory)
     return {
-        "export_version": "1.0",
+        "export_version": REPORT_SCHEMA_VERSION,
         "generated_from": "cm-process-model",
-        "reference": brenner["reference"],
+        "reference": impact["reference"],
         "factory": factory,
         "impact": impact,
     }

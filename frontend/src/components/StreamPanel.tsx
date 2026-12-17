@@ -25,7 +25,7 @@ export function StreamPanel({ stream, onClose }: Props) {
 
       <div className="panel-body">
         <section className="panel-section">
-          <h3 className="panel-section__title">Current state</h3>
+          <h3 className="panel-section__title">Stream data</h3>
           <div className="prop-grid">
             {propEntries.slice(0, 6).map(([key, val]) => (
               <div key={key} className="prop-row">
@@ -53,6 +53,7 @@ export function StreamPanel({ stream, onClose }: Props) {
 
         {tab === 'composition' && (
           <div className="composition-list">
+            {compEntries.length === 0 && <p>Stream composition unavailable.</p>}
             {compEntries.map(([name, pct]) => (
               <div key={name} className="composition-item">
                 <span className="composition-label">{name}</span>
@@ -91,22 +92,7 @@ export function StreamPanel({ stream, onClose }: Props) {
           </div>
         )}
 
-        {tab === 'balance' && (
-          <div className="prop-grid">
-            <div className="prop-row">
-              <span className="prop-row__key">Mass closure</span>
-              <span className="prop-row__val">99.97 %</span>
-            </div>
-            <div className="prop-row">
-              <span className="prop-row__key">Energy closure</span>
-              <span className="prop-row__val">99.84 %</span>
-            </div>
-            <div className="prop-row">
-              <span className="prop-row__key">Stream phase</span>
-              <span className="prop-row__val">Liquid</span>
-            </div>
-          </div>
-        )}
+        {tab === 'balance' && <p>Closure is available in the equipment view where inlet and outlet data exist.</p>}
       </div>
     </aside>
   )

@@ -27,6 +27,8 @@ def test_flowsheet_simulation_runs(config: dict) -> None:
         "culture",
         "clarified",
         "depleted_medium",
+        "filter_captured_solids",
+        "filling_residual",
         "washed",
         "wash_waste",
         "extruded",
@@ -143,3 +145,26 @@ def test_apply_paper_scenarios(config: dict) -> None:
 def test_daily_product_kg(config: dict) -> None:
     flowsheet = Flowsheet(config)
     assert flowsheet.daily_product_kg > 0
+
+
+def test_custom_scenario_simulates_without_published_cip_or_timing(config):
+    baseline = Flowsheet(config).simulate()
+    config["plant"]["scenario"] = "custom"
+    flowsheet = Flowsheet(config)
+    result = flowsheet.simulate()
+    assert result.keys() == baseline.keys()
+    assert result["packaged"].mass_kg == baseline["packaged"].mass_kg
+    assert result["media"].metadata["cip_chemistry"] is None
+    report = flowsheet.mass_energy_report()
+    assert report["utility_demands_kg_per_batch"] is None
+    assert report["cip_chemistry"] is None
+    assert report["timing_h"] == {}
+    assert report["timing_basis"] is None
+
+
+def test_seed_train_requires_positive_input_volume():
+    from cm_process_model.streams import Stream
+    from cm_process_model.units.seed_train import SeedTrain
+
+    with pytest.raises(ValueError, match="Seed train feed volume must be positive"):
+        SeedTrain({}).run(Stream("seed"))

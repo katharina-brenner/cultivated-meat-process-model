@@ -5,8 +5,6 @@ interface Props {
 }
 
 export function PhenomenonView({ phenomenon }: Props) {
-  const isReactions = phenomenon.id === 'reactions'
-
   return (
     <div className="phenomenon-view">
       <div className="phenomenon-layout">
@@ -17,23 +15,6 @@ export function PhenomenonView({ phenomenon }: Props) {
           </p>
 
           <div className="equation-block">{phenomenon.equation}</div>
-
-          {isReactions && (
-            <>
-              <div style={{ marginTop: 16, fontFamily: 'var(--mono)', fontSize: 13, color: 'var(--text-muted)', lineHeight: 2 }}>
-                <div>Glucose + O₂ → Biomass + CO₂ + H₂O + Heat</div>
-                <div>Glucose → Lactate</div>
-                <div>Glutamine → Glutamate + NH₃</div>
-              </div>
-              <pre className="carbon-balance">{`100 % Carbon Input
-        │
-        ├──── ${phenomenon.live_values.carbon_biomass_percent} % Biomass
-        ├──── ${phenomenon.live_values.carbon_CO2_percent} % CO₂
-        ├──── ${phenomenon.live_values.carbon_lactate_percent} % Lactate
-        ├──── ${phenomenon.live_values.carbon_other_percent} % Other metabolites
-        └──── ${phenomenon.live_values.carbon_residual_percent} % Balance residual`}</pre>
-            </>
-          )}
 
           {Object.keys(phenomenon.parameters).length > 0 && (
             <section style={{ marginTop: 24 }}>
@@ -51,8 +32,9 @@ export function PhenomenonView({ phenomenon }: Props) {
         </div>
 
         <div>
-          <h3 className="panel-section__title">Live values</h3>
+          <h3 className="panel-section__title">Reference values</h3>
           <div className="prop-grid" style={{ marginBottom: 24 }}>
+            {Object.keys(phenomenon.live_values).length === 0 && <p>No values available.</p>}
             {Object.entries(phenomenon.live_values).map(([k, v]) => (
               <div key={k} className="prop-row">
                 <span className="prop-row__key">{k.replace(/_/g, ' ')}</span>

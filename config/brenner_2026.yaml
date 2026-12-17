@@ -9,6 +9,7 @@ reference:
   batch_duration_h: 736.26
   product_mass_kg_per_batch: 2112.61
   product_entities_per_batch: 2091.69
+  batches_per_year: 10  # Supplement A.1 planning basis
 
 process_parameters:
   max_cell_density_cells_mL: 5.0e7
@@ -98,12 +99,10 @@ utilities_per_batch:
     synthetic_air_CO2_mol_percent: 5
     purge_air_kg: 33.3
 
-# Energy from paper (kWh per batch, Scenario 1)
+# Reported energy values on separate study boundaries (kWh per batch)
 energy_per_batch:
   media_storage_cooling_kWh: 113.36
-  cell_expansion_kWh: 1720.08
-  dsp_estimated_kWh: 185.0
-  total_estimated_kWh: 2018.44
+  standalone_str_expansion_kWh: 1720.08
 
 # Table 7 — bioreactor power during fermentation
 cell_expansion_vessels:
@@ -160,7 +159,6 @@ cell_expansion_vessels:
 outlet_streams:
   depleted_medium:
     tag: S-156
-    mass_t_per_batch: 15.0
     temperature_C: 15.0
   waste:
     tag: S-154
@@ -172,8 +170,7 @@ outlet_streams:
     pack_size_kg: 1.0
     container_g: 10
 
-# CO2 / LCA assumptions (documented defaults for footprint estimate)
+# Illustrative emissions assumption for reported steam supply
 footprint_assumptions:
-  grid_emission_factor_kgCO2_per_kWh: 0.385
   steam_emission_factor_kgCO2_per_kg: 0.25
-  note: "Grid factor: EU average; steam: literature default for impact screening"
+  note: "Illustrative steam factor used for screening. Actual supplier emissions are unavailable."

@@ -7,7 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from cm_process_model.brenner_data import load_brenner_reference
+from cm_process_model.calculations import mass_balance
 from cm_process_model.flowsheet import Flowsheet, load_config
+from cm_process_model.report_schema import REPORT_SCHEMA_VERSION
+from cm_process_model.streams import Stream
+
+
+REFERENCE_SCENARIO = "main_90_10"
 
 
 @dataclass
@@ -78,7 +84,28 @@ class MassBalance:
     equipment_tag: str
     inputs: dict[str, float]
     outputs: dict[str, float]
-    closure: dict[str, float]
+    closure: dict[str, float | None]
+    residual_kg: float | None
+    basis: str
+
+
+def _mass_balance(
+    tag: str, inputs: dict[str, float], outputs: dict[str, float], basis: str
+) -> MassBalance:
+    ledger = mass_balance(inputs, outputs)
+    total_in = ledger["input_kg"]
+    has_ledger = bool(inputs and outputs)
+    return MassBalance(
+        tag, inputs, outputs,
+        {"mass": 100 * ledger["output_kg"] / total_in if has_ledger and total_in else None,
+         "energy": None, "carbon": None, "nitrogen": None},
+        ledger["difference_kg"] if has_ledger else None,
+        basis,
+    )
+
+
+def _stream_inventory(stream: Stream) -> dict[str, float]:
+    return {name.replace("_", " ").title(): mass for name, mass in stream.components.items()}
 
 
 def _default_config_path() -> Path:
@@ -99,7 +126,17 @@ def _eq(
 
 
 def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any]:
-    config = load_config(config_path or _default_config_path())
+    """Build the published 90:10 factory view with its baseline simulation.
+
+    A supplied path must contain the same configuration as the bundled baseline.
+    Use Flowsheet for custom inputs and other scenarios.
+    """
+    config = load_config(_default_config_path())
+    if (
+        config.get("plant", {}).get("scenario") != REFERENCE_SCENARIO
+        or (config_path is not None and load_config(config_path) != config)
+    ):
+        raise ValueError("The factory view only supports the published main 90:10 baseline.")
     brenner = load_brenner_reference()
     ref = brenner["reference"]
     params = brenner["process_parameters"]
@@ -110,10 +147,7 @@ def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any
     flowsheet = Flowsheet(config)
     sim = flowsheet.simulate()
     br102 = next(v for v in vessels if v["tag"] == "BR-102")
-    working_vol = float(br102["working_volume_L"])
     peak_vcd = float(params["max_cell_density_cells_mL"])
-    biomass_kg = float(ref["product_mass_kg_per_batch"]) * 0.94
-    runs_per_year = 365 * 24 / float(ref["batch_duration_h"])
 
     raw_materials = [
         RawMaterial(
@@ -177,7 +211,7 @@ def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any
             {"outlet_temperature_C": 26.0, "total_volume_L": 20000}, ["Mix streams"]),
         _eq("V-110", "Medium Storage", "media_prep", "tank", 830, 245,
             {"volume_L": 20000, "temperature_C": 4, "pressure_bar": 1.013,
-             "medium_mass_kg": 19907.59, "cooling_kWh": 113.36},
+             "cooling_kWh_reference": brenner["energy_per_batch"]["media_storage_cooling_kWh"]},
             ["React", "Store", "Split to bioreactors"], w=80, h=64),
     ]
 
@@ -221,14 +255,10 @@ def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any
         _eq("XD-101", "Extruder", "dsp", "formulator", 2060, 240,
             {"rpm": 200, "outlet_C": 4.0}, ["Extrude / compact"]),
         _eq("FL-101", "Filling Line", "dsp", "formulator", 2140, 240,
-            {"pack_size_kg": 1.0, "entities_per_batch": 2091.69}, ["Fill"]),
+            {"pack_size_kg": brenner["outlet_streams"]["product"]["pack_size_kg"]}, ["Fill"]),
         _eq("PK-101", "Packaged Product", "product", "formulator", 2380, 300,
-            {"mass_kg_per_batch": ref["product_mass_kg_per_batch"],
-             "container_g": 10}, ["Store"]),
+            {"container_g": brenner["outlet_streams"]["product"]["container_g"]}, ["Store"]),
     ])
-
-    medium_comp = {m["name"]: round(m["concentration_g_L"] / 10, 3) for m in raw_list if m["id"] != "inoculum"}
-    medium_comp["Water"] = 97.85
 
     streams: list[ProcessStream] = []
 
@@ -247,41 +277,53 @@ def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any
 
     streams.extend([
         ProcessStream("S-131", "Inoculum", "IN-101", "SFR-101", "inoculum",
-                      properties={"volume_mL": 2, "cell_density_cells_mL": 1e7},
-                      composition={"Biomass": 100}, materials={"Biomass": 0.002}),
+                      properties={"volume_mL": 2, "cell_density_cells_mL": 1e7}),
         ProcessStream("S-102", "Sterilized Filtrate", "DE-101", "MX-101", "media_prep",
-                      properties={"volumetric_flow_L_h": 3600, "temperature_C": 25},
-                      composition={"Proteins": 0.15, "Vitamins": 0.001, "Growth Factors": 0.000001}),
+                      properties={"volumetric_flow_L_h": 3600, "temperature_C": 25}),
         ProcessStream("S-103", "Heat-Sterilized Broth", "ST-101", "MX-101", "media_prep",
-                      properties={"volumetric_flow_L_h": 400, "temperature_C": 35},
-                      composition={"Glucose": 0.45, "Amino Acids": 0.127, "Salts": 0.96}),
-        ProcessStream("S-108", "Prepared Medium", "V-110", "SFR-101", "media_prep",
-                      properties={"mass_kg": 19907.59, "temperature_C": 4, "pH": 7.2,
-                                  "osmolality_mOsm_kg": 298, "density_kg_m3": 1027},
-                      composition=medium_comp,
-                      materials={m["name"]: float(m["mass_kg_per_batch"]) for m in raw_list if m["id"] != "inoculum"}),
-        ProcessStream("S-145", "Culture Broth", "BR-102", "PM-103", "cell_expansion",
-                      properties={"temperature_C": 37, "pressure_bar": 1.013,
-                                  "mass_t": 18.9, "flow_L_h": 4000},
-                      composition={"Biomass": 10.53, "Depleted Medium": 84.21, "Impurities": 5.26},
-                      materials={"Biomass": biomass_kg, "Depleted Medium": 15930, "Impurities": 1000}),
-        ProcessStream("S-151", "Centrifuge Product", "DS-101", "WSH-101", "dsp",
-                      properties={"temperature_C": 15, "biomass_recovery_percent": 95},
-                      composition={"Biomass": 38.39, "Depleted Medium": 60.60, "Impurities": 1.01}),
-        ProcessStream("S-156", "Depleted Medium Outlet", "DE-103", "V-103", "dsp",
-                      properties={"temperature_C": 15, "mass_t": 15.0},
-                      composition={"Depleted Medium": 100}),
-        ProcessStream("S-154", "Waste Stream", "WSH-101", "utilities", "dsp",
-                      properties={"temperature_C": 10.8},
-                      composition={"Buffer": 30, "Depleted Medium": 65, "Impurities": 5}),
-        ProcessStream("S-155", "Product Slurry", "XD-101", "FL-101", "dsp",
-                      properties={"temperature_C": 4, "mass_kg_per_batch": 2091.69},
-                      composition={"Biomass": 92, "Water": 8}),
-        ProcessStream("DS-102", "Packaged Product", "FL-101", "PK-101", "product",
-                      properties={"mass_kg_per_batch": ref["product_mass_kg_per_batch"],
-                                  "entities": ref["product_entities_per_batch"]},
-                      composition={"Biomass": 90.5, "Container": 0.5, "Water": 9}),
+                      properties={"volumetric_flow_L_h": 400, "temperature_C": 35}),
+        ProcessStream("S-108", "Prepared Medium", "V-110", "SFR-101", "media_prep"),
+        ProcessStream("S-145", "Culture Broth", "BR-102", "PM-103", "cell_expansion"),
+        ProcessStream("S-151", "Centrifuge Product", "DS-101", "WSH-101", "dsp"),
+        ProcessStream("S-147", "Centrifuge Reject", "DS-101", "DE-103", "dsp"),
+        ProcessStream("S-FIL", "Clarified Liquid to Storage", "DE-103", "V-103", "dsp"),
+        ProcessStream("S-156", "Depleted Medium Outlet", "V-103", "utilities", "dsp"),
+        ProcessStream("S-153", "Washed Biomass", "WSH-101", "XD-101", "dsp"),
+        ProcessStream("S-154", "Wash Waste", "WSH-101", "utilities", "dsp"),
+        ProcessStream("S-155", "Product Slurry", "XD-101", "FL-101", "dsp"),
+        ProcessStream("DS-102", "Packaged Product", "FL-101", "PK-101", "product"),
     ])
+
+    stream_sources = {**sim, "reject": sim["clarified"].metadata["waste_stream"]}
+    simulated_streams = {
+        "S-108": ("media", "storage_temperature_C"),
+        "S-145": ("culture", "temperature_C"),
+        "S-147": ("reject", "temperature_C"),
+        "S-FIL": ("depleted_medium", "temperature_C"),
+        "S-151": ("clarified", "outlet_temperature_C"),
+        "S-153": ("washed", "outlet_temperature_C"),
+        "S-156": ("depleted_medium", "temperature_C"),
+        "S-154": ("wash_waste", "temperature_C"),
+        "S-155": ("extruded", "outlet_temperature_C"),
+        "DS-102": ("packaged", "outlet_temperature_C"),
+    }
+    for stream in streams:
+        if stream.tag not in simulated_streams:
+            continue
+        model_key, temperature_key = simulated_streams[stream.tag]
+        modeled = stream_sources.get(model_key)
+        if modeled is None:
+            continue
+        stream.materials = _stream_inventory(modeled)
+        stream.properties = {"mass_kg": modeled.mass_kg, "basis": "Python simulation"}
+        if modeled.mass_kg:
+            stream.composition = {
+                name: 100 * mass / modeled.mass_kg for name, mass in stream.materials.items()
+            }
+        if temperature_key and temperature_key in modeled.metadata:
+            stream.properties["temperature_C"] = modeled.metadata[temperature_key]
+        if stream.tag == "DS-102":
+            stream.properties["entities"] = modeled.metadata["pack_units"]
 
     vessel_tags = [v["tag"] for v in vessels]
     for i in range(len(vessel_tags) - 1):
@@ -289,7 +331,6 @@ def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any
             f"S-E{i+1}", f"{vessel_tags[i]} → {vessel_tags[i+1]}",
             vessel_tags[i], vessel_tags[i+1], "cell_expansion",
             properties={"transfer_cell_density_cells_mL": 1e7, "temperature_C": 37},
-            composition={"Cells": 0.1, "Medium": 99.9},
         ))
 
     internal = [
@@ -309,23 +350,19 @@ def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any
         Phenomenon("mass_transfer", "Oxygen Mass Transfer", "BR-102",
                    r"OTR = k_L a \,(C^*_{O_2} - C_{O_2})",
                    "Gas-liquid O₂ transfer · Synthetic Air 5% CO₂ (Brenner et al. 2026).",
-                   live_values={"kLa_h-1": 18.4, "OTR_mg_L_h": 75.4, "OUR_mg_L_h": 68.2,
-                                "synthetic_air_kg_batch": utils["aeration"]["synthetic_air_kg"]},
+                   live_values={"synthetic_air_kg_batch": utils["aeration"]["synthetic_air_kg"]},
                    diagram=["Gas bubble → gas film → liquid film → bulk → cell"]),
         Phenomenon("cell_growth", "Cell Growth", "BR-102",
                    r"\mu = \mu_{max} \frac{S}{K_s + S}",
                    "5×10⁷ cells/mL max · 120 h batch (Table 1).",
-                   parameters={"mu_max_h-1": 0.031, "doubling_time_h": 20},
+                   parameters={"doubling_time_h_reference": params["doubling_time_h"]},
                    live_values={"vcd_cells_mL": peak_vcd, "culture_time_h": 120}),
         Phenomenon("metabolism", "Metabolism", "BR-102",
                    r"Glucose \rightarrow Biomass + Lactate + CO_2 + NH_3",
-                   "Batch suspension culture without perfusion.",
-                   live_values={"glucose_g_L": 4.5, "lactate_mmol_L": 12.4}),
+                   "Conceptual products of cellular metabolism. Lactate output is unavailable."),
         Phenomenon("reactions", "Reaction Network", "BR-102",
-                   r"C_6H_{12}O_6 + O_2 \rightarrow Biomass + CO_2 + H_2O",
-                   "Reaction (1) medium formation + fermentation stoichiometry.",
-                   live_values={"carbon_biomass_percent": 51, "carbon_CO2_percent": 24,
-                                "carbon_lactate_percent": 17}),
+                   r"Medium + O_2 \rightarrow Biomass + Depleted\ Medium + Impurities + CO_2",
+                   "The model uses a lumped mass reaction. Elemental carbon allocation is unavailable."),
         Phenomenon("heat_transfer", "Heat Transfer", "BR-102",
                    r"Q_{cool} = \dot{m}_{CW} c_p \Delta T",
                    f"Agitation {br102_p.properties['total_power_kW']} kW → chilled water "
@@ -339,22 +376,32 @@ def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any
                                 "CO2_mol_percent": 5}),
     ]
 
+    culture = sim.get("culture")
+    culture_metadata = culture.metadata if culture else {}
+    br102_ledger = culture_metadata if culture_metadata.get("stage", {}).get("vessel") == "BR-102" else {}
     mass_balances = {
-        "BR-102": MassBalance("BR-102",
-            inputs={"Medium": 19907.59, "Inoculum": 2000, "Synthetic Air": 11507},
-            outputs={"Biomass": round(biomass_kg), "Depleted Medium": 15930, "Offgas": 1200},
-            closure={"mass": 99.97, "energy": 99.84, "carbon": 98.91, "nitrogen": 99.13}),
-        "V-110": MassBalance("V-110",
-            inputs={"Filtrate": 18000, "Heat-sterilized": 2000},
-            outputs={"Medium": 19907.59},
-            closure={"mass": 99.99, "energy": 99.90, "carbon": 99.50, "nitrogen": 99.80}),
-        "DS-101": MassBalance("DS-101",
-            inputs={"Culture broth": 18900},
-            outputs={"Product stream": 2100, "Waste/depleted": 16800},
-            closure={"mass": 99.95, "energy": 99.85, "carbon": 99.00, "nitrogen": 99.20}),
+        "BR-102": _mass_balance(
+            "BR-102",
+            br102_ledger.get("mass_balance_inputs_kg", {}),
+            br102_ledger.get("mass_balance_outputs_kg", {}),
+            "Modeled liquid feeds, broth and net reaction gas species.",
+        ),
+        "V-110": _mass_balance(
+            "V-110", {}, {},
+            "The model does not resolve independent inlet and outlet masses at the vessel boundary.",
+        ),
     }
+    clarified = sim.get("clarified")
+    if culture and clarified:
+        mass_balances["DS-101"] = _mass_balance(
+            "DS-101", {"Culture broth": culture.mass_kg},
+            {"Product stream": clarified.mass_kg,
+             "Centrifuge reject (before DE-103)": clarified.metadata["waste_stream"].mass_kg},
+            "Modeled centrifuge partition before waste filtration.",
+        )
 
     return {
+        "schema_version": REPORT_SCHEMA_VERSION,
         "plant": {**config.get("plant", {}), "reference": ref["citation"], "doi": ref["doi"]},
         "daily_product_kg": flowsheet.daily_product_kg,
         "batch": {
@@ -369,9 +416,5 @@ def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any
         "phenomena": [asdict(p) for p in phenomena],
         "mass_balances": {k: asdict(v) for k, v in mass_balances.items()},
         "utilities": utils,
-        "simulation": {
-            k: {"name": v.name, "mass_kg": v.mass_kg, "volume_L": v.volume_L,
-                "components": v.components, "metadata": v.metadata}
-            for k, v in sim.items()
-        },
+        "simulation": {key: asdict(stream) for key, stream in sim.items()},
     }

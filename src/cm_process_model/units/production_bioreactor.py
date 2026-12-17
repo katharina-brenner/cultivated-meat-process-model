@@ -63,28 +63,47 @@ class ProductionBioreactor(UnitOperation):
                 "impurities": 1_000.0,
             },
         )
+        reference_volume_L = float(self.config.get("reference_volume_L", 20_000.0))
+        scale = self.working_volume_L / reference_volume_L
         scaled_composition = {
-            name: float(amount_kg) * self.working_volume_L / 20_000.0
+            name: float(amount_kg) * scale
             for name, amount_kg in composition.items()
         }
-        start_cells = float(stage.get("start_cells", feed.metadata["final_cell_count"]))
+        start_cells = float(stage.get("start_cells", feed.metadata.get("final_cell_count", 2.0e13)))
         end_cells = float(stage.get("end_cells", 1.0e15))
         doublings = log2(end_cells / start_cells)
         duration_h = float(self.config["culture_duration_h"])
         power_kw = float(stage.get("power_kw", 9.69))
-        medium_addition_L = max(self.working_volume_L - feed.volume_L, 0.0)
+        medium_addition_L = float(
+            stage.get("medium_inlet_L", max(self.working_volume_L - feed.volume_L, 0.0))
+        )
+        medium_temperature_C = float(feed.metadata.get("medium_temperature_C", 4.0))
         transfer_out_flow_L_h = float(stage.get("transfer_out_flow_L_h", 4_000.0))
-        oxygen_kg = float(self.config.get("oxygen_consumed_kg", 995.0))
-        carbon_dioxide_kg = float(self.config.get("carbon_dioxide_generated_kg", 1_990.0))
+        oxygen_kg = float(self.config.get("oxygen_consumed_kg", 995.0)) * scale
+        carbon_dioxide_kg = float(self.config.get("carbon_dioxide_generated_kg", 1_990.0)) * scale
         gas_loss_kg = carbon_dioxide_kg - oxygen_kg
 
+        inputs_kg = {
+            "seed_inoculum": feed.mass_kg,
+            "fresh_medium": feed.metadata.get(
+                "prepared_medium_mass_kg", feed.mass_kg + medium_addition_L
+            ) - feed.mass_kg,
+            "oxygen": oxygen_kg,
+        }
+        outputs_kg = {**scaled_composition, "carbon_dioxide": carbon_dioxide_kg}
+
         outlet = feed.copy(name="culture_broth")
-        outlet.volume_L = self.working_volume_L
+        # Keep the working volume separate from the reported liquid outlet volume.
+        outlet.volume_L = (
+            float(self.config.get("reference_broth_volume_L", reference_volume_L)) * scale
+        )
         outlet.mass_kg = sum(scaled_composition.values())
         outlet.components = scaled_composition
         outlet.metadata.update(
             {
-                **kinetics,
+                "growth_estimate": kinetics,
+                "composition_basis": "rounded reference broth recipe scaled by nominal working volume",
+                "volume_basis": "reference broth volume scaled by nominal working volume",
                 "biomass_kg": scaled_composition["biomass"],
                 "stage": {
                     **stage,
@@ -94,7 +113,7 @@ class ProductionBioreactor(UnitOperation):
                     "agitation_energy_kwh": power_kw * duration_h,
                     "cooling_removed_kwh": -power_kw * duration_h,
                     "medium_warming_kwh": sensible_heat_kwh(
-                        medium_addition_L, 4.0, 37.0
+                        medium_addition_L, medium_temperature_C, 37.0
                     ),
                     "operations": [
                         {
@@ -138,16 +157,12 @@ class ProductionBioreactor(UnitOperation):
                 "component_mass_fractions": component_mass_fractions(
                     scaled_composition
                 ),
-                "mass_balance": mass_balance(
-                    {
-                        "seed_inoculum": feed.mass_kg,
-                        "fresh_medium": medium_addition_L,
-                        "oxygen": oxygen_kg,
-                    },
-                    {**scaled_composition, "carbon_dioxide": carbon_dioxide_kg},
-                ),
+                "mass_balance_inputs_kg": inputs_kg,
+                "mass_balance_outputs_kg": outputs_kg,
+                "mass_balance": mass_balance(inputs_kg, outputs_kg),
+                "mass_balance_basis": "reference expansion inventory with signed reconciliation residual",
                 "synthetic_air_kg_per_batch": float(
-                    self.config.get("synthetic_air_kg_per_batch", 11_506.78)
+                    self.config.get("synthetic_air_kg_per_batch", 11_506.78 * scale)
                 ),
                 "temperature_C": float(self.config.get("temperature_C", 37.0)),
                 "pressure_bar": float(self.config.get("pressure_bar", 1.013)),
@@ -160,4 +175,12 @@ class ProductionBioreactor(UnitOperation):
                 },
             }
         )
+        if feed.metadata.get("standalone"):
+            for operation in outlet.metadata["stage"]["operations"]:
+                if operation["name"] == "Transfer In-1":
+                    operation.update(name="Charge-1", temperature_C=37.0, duration_s=1.0)
+                elif operation["name"] in ("Transfer In-2", "Transfer Out-1"):
+                    operation.pop("duration_h", None)
+                    operation.pop("flow_L_h", None)
+                    operation["duration_s"] = 1.0
         return outlet

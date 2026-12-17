@@ -24,6 +24,7 @@ app.add_middleware(
 
 
 @app.get("/api/factory")
+@app.get("/api/v2/factory")
 def get_factory() -> dict:
     return build_plant_topology()
 
@@ -34,6 +35,7 @@ def get_guide() -> dict:
 
 
 @app.get("/api/impact")
+@app.get("/api/v2/impact")
 def get_impact() -> dict:
     return build_impact_summary()
 

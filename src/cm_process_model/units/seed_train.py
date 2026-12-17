@@ -70,18 +70,25 @@ DEFAULT_EXPANSION_STAGES = [
 
 class SeedTrain(UnitOperation):
     def run(self, feed: Stream) -> Stream:
+        if feed.volume_L <= 0:
+            raise ValueError("Seed train feed volume must be positive (L).")
+
         stage_duration_h = float(self.config.get("stage_duration_h", 120.0))
         stages = self.config.get("expansion_stages", DEFAULT_EXPANSION_STAGES)
         stage_results = []
         previous_volume_L = float(self.config.get("inoculum_volume_L", 0.002))
 
+        standalone = bool(self.config.get("standalone", False))
+        medium_temperature_C = 37.0 if standalone else 4.0
         for stage in stages:
             working_volume_L = float(stage["working_volume_L"])
             start_cells = float(stage["start_cells"])
             end_cells = float(stage["end_cells"])
             doublings = log2(end_cells / start_cells)
             power_kw = float(stage.get("power_kw", 0.0))
-            medium_addition_L = max(working_volume_L - previous_volume_L, 0.0)
+            medium_addition_L = float(
+                stage.get("medium_inlet_L", max(working_volume_L - previous_volume_L, 0.0))
+            )
             transfer_out_flow_L_min = float(
                 stage.get("transfer_out_flow_L_min", working_volume_L)
             )
@@ -95,7 +102,7 @@ class SeedTrain(UnitOperation):
                     "cooling_removed_kwh": -power_kw * stage_duration_h,
                     "medium_warming_kwh": sensible_heat_kwh(
                         medium_addition_L,
-                        4.0,
+                        medium_temperature_C,
                         37.0,
                     ),
                     "operations": [
@@ -109,6 +116,7 @@ class SeedTrain(UnitOperation):
                         {
                             "name": "Transfer In-1",
                             "material": "prepared medium",
+                            "temperature_C": medium_temperature_C,
                             "volume_L": medium_addition_L,
                         },
                         {
@@ -136,11 +144,24 @@ class SeedTrain(UnitOperation):
             )
             previous_volume_L = working_volume_L
 
-        outlet = feed.copy(name="seed_inoculum")
-        outlet.volume_L = previous_volume_L
-        outlet.mass_kg = previous_volume_L
+        # Allocate the inlet inventory by nominal volume. No seed-stage component
+        # conversion is inferred from the reference cell counts.
+        outlet = feed.scale(previous_volume_L / feed.volume_L, name="seed_inoculum")
+        if standalone:
+            for stage in stage_results:
+                for operation in stage["operations"]:
+                    if operation["name"] == "Transfer In-1":
+                        operation.update(name="Charge-1", duration_s=1.0)
+                    elif operation["name"] in ("Transfer In-2", "Transfer Out-1"):
+                        operation.pop("duration_min", None)
+                        operation.pop("flow_L_min", None)
+                        operation["duration_s"] = 1.0
         outlet.metadata.update(
             {
+                "composition_basis": "nominal share of prepared medium before culture conversion",
+                "prepared_medium_mass_kg": feed.mass_kg,
+                "medium_temperature_C": medium_temperature_C,
+                "standalone": standalone,
                 "stages": len(stage_results),
                 "stage_results": stage_results,
                 "doubling_time_h": self.config.get("doubling_time_h", 20.0),
@@ -169,7 +190,7 @@ class SeedTrain(UnitOperation):
                     "doublings": "N = log2(end_cell_count / starting_cell_count)",
                     "medium_addition": "medium_L = working_volume_L - previous_stage_volume_L",
                     "agitation_energy": "E_kWh = power_kW * culture_duration_h",
-                    "medium_warming": "Q_kWh = medium_kg * 4.184 * (37 - 4) / 3600",
+                    "medium_warming": "Q_kWh = medium_kg * 4.184 * (37 - medium_temperature_C) / 3600",
                 },
             }
         )

@@ -2107,3 +2107,27 @@ td:first-child {
     white-space: normal;
   }
 }
+
+.model-notes, .model-hint, .model-warnings {
+  font-size: 0.83rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.model-notes summary {
+  cursor: pointer;
+  color: var(--blue);
+}
+
+.model-notes ul {
+  max-width: 90ch;
+  padding-left: 1.2rem;
+}
+
+.model-warnings {
+  margin: 0;
+  padding: 0.7rem 1rem;
+  background: #fff6e6;
+  color: #724610;
+  border-left: 3px solid var(--amber);
+}

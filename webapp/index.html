@@ -9,7 +9,7 @@
     />
     <meta name="theme-color" content="#f6f8fb" />
     <title>Cultivated Meat Process Model | Brenner et al. 2026</title>
-    <link rel="stylesheet" href="styles.css?v=kb-paper-20260708e" />
+    <link rel="stylesheet" href="styles.css?v=cm-accounting-20261217" />
   </head>
   <body>
     <main class="app-shell" id="app">
@@ -24,13 +24,14 @@
 
         <div class="control-group">
           <h2>Biology</h2>
+          <p class="model-hint">Timing applies to every stage. A small change can move several stages below their cell targets. At 2,000 L the standard train has one fewer stage.</p>
           <label>
             <span>Final STR volume</span>
             <output id="finalVolumeOut">20000 L</output>
             <input id="finalVolume" type="range" min="2000" max="30000" step="500" value="20000" />
           </label>
           <label>
-            <span>Peak viable cell density</span>
+            <span>Target total cell density</span>
             <output id="peakVcdOut">5.0e7 cells/mL</output>
             <input id="peakVcd" type="range" min="10000000" max="100000000" step="1000000" value="50000000" />
           </label>
@@ -42,7 +43,7 @@
           <label>
             <span>Culture duration per stage</span>
             <output id="stageDurationOut">120 h</output>
-            <input id="stageDuration" type="range" min="48" max="168" step="6" value="120" />
+            <input id="stageDuration" type="range" min="48" max="168" step="2" value="120" />
           </label>
           <label>
             <span>Cell mass</span>
@@ -88,7 +89,7 @@
             <input id="recovery" type="range" min="75" max="99" step="0.5" value="95" />
           </label>
           <label>
-            <span>Washed biomass fraction</span>
+            <span>Target washed biomass fraction</span>
             <output id="washFractionOut">90%</output>
             <input id="washFraction" type="range" min="70" max="98" step="1" value="90" />
           </label>
@@ -125,6 +126,12 @@
           <button type="button" class="view-tab" data-view="exports">Downloads</button>
         </nav>
 
+        <p id="modelWarnings" class="model-warnings" role="status" hidden></p>
+        <details class="model-notes">
+          <summary>Model assumptions and accounting boundaries</summary>
+          <ul id="modelScope"></ul>
+        </details>
+
         <section class="panel factory-control view-panel active" data-view-panel="plant" data-export-scope="plant">
           <div class="panel-heading">
             <div>
@@ -147,15 +154,16 @@
             <strong id="packagedMass">0 kg</strong>
           </article>
           <article class="metric">
-            <span>Final biomass</span>
+            <span>Gross wet biomass</span>
             <strong id="biomassMass">0 kg</strong>
+            <small id="recoveredMass"></small>
           </article>
           <article class="metric">
             <span>Total process time</span>
             <strong id="totalTime">0 h</strong>
           </article>
           <article class="metric">
-            <span>Energy estimate</span>
+            <span>Selected duties</span>
             <strong id="energyTotal">0 kWh</strong>
           </article>
           <article class="metric">
@@ -180,14 +188,16 @@
               <span>PFD plant view</span>
               <strong id="activeUnit">Media prep</strong>
             </div>
-            <canvas id="processCanvas" width="1600" height="760" aria-label="Process flow diagram with engineering equipment symbols"></canvas>
+            <div style="overflow-x: auto" tabindex="0" role="region" aria-label="Scrollable process flow diagram">
+              <canvas id="processCanvas" width="1600" height="760" style="min-width: 920px; min-height: 680px" aria-label="Process flow diagram with engineering equipment symbols"></canvas>
+            </div>
           </div>
 
           <div class="time-strip">
             <label>
               <span>Process time</span>
               <output id="timeOut">0 h</output>
-              <input id="timeSlider" type="range" min="0" max="720" step="1" value="0" />
+              <input id="timeSlider" type="range" min="0" max="736.26" step="any" value="0" />
             </label>
             <div class="time-meta">
               <span id="playExplanation">Play animates the process clock at 18 process-hours per second.</span>
@@ -203,13 +213,13 @@
               <span id="currentStage">Media prep</span>
             </div>
             <div id="timelineMetricControls" class="timeline-metric-controls" aria-label="Timeline variables">
-              <label><input type="checkbox" data-timeline-metric="cells" checked /> <span>Cells</span></label>
+              <label><input type="checkbox" data-timeline-metric="cells" checked /> <span>log₁₀ cells</span></label>
               <label><input type="checkbox" data-timeline-metric="biomass" checked /> <span>Biomass</span></label>
               <label><input type="checkbox" data-timeline-metric="energy" checked /> <span>Energy</span></label>
               <label><input type="checkbox" data-timeline-metric="medium" /> <span>Medium</span></label>
               <label><input type="checkbox" data-timeline-metric="oxygen" /> <span>O2</span></label>
               <label><input type="checkbox" data-timeline-metric="co2" /> <span>CO2</span></label>
-              <label><input type="checkbox" data-timeline-metric="utilityWater" /> <span>Utility water</span></label>
+              <label><input type="checkbox" data-timeline-metric="utilityWater" /> <span>Cooling equivalent at 5 K</span></label>
             </div>
             <canvas id="timelineCanvas" width="980" height="360" aria-label="Selectable process response curves over time"></canvas>
             <div id="timeBalanceStrip" class="time-balance-strip" aria-label="Process time balance"></div>
@@ -217,7 +227,7 @@
 
           <article class="panel" data-export-scope="streams">
             <div class="panel-heading">
-              <h2>Key flows</h2>
+              <h2>Mass balance</h2>
               <span>full table in downloads</span>
             </div>
             <div class="table-wrap">
@@ -225,8 +235,8 @@
                 <thead>
                   <tr>
                     <th>Stream</th>
-                    <th>In</th>
-                    <th>Out</th>
+                    <th>In (kg)</th>
+                    <th>Out (kg)</th>
                   </tr>
                 </thead>
                 <tbody id="streamTable"></tbody>
@@ -240,6 +250,7 @@
             <div>
               <p class="eyebrow">Paper reference</p>
               <h2>Reference values and live deltas</h2>
+              <p id="table8Reference" class="model-hint"></p>
             </div>
             <span id="referenceStatus">live deltas</span>
           </div>
@@ -286,12 +297,13 @@
           </div>
           <div class="download-scenario" data-export-scope="scenarios">
             <label for="downloadScenario">
-              <span>Export scenario</span>
+              <span>Load preset and reset inputs</span>
               <select id="downloadScenario">
+                <option value="custom" disabled>Custom inputs</option>
                 <option value="main">90:10 sterile split</option>
                 <option value="heat">50:50 sterile split</option>
-                <option value="local">Local scale</option>
-                <option value="str">STR-only expansion</option>
+                <option value="local">Local volume · full sequence</option>
+                <option value="str">STR train · full sequence</option>
               </select>
             </label>
           </div>
@@ -347,6 +359,6 @@
     <div id="hoverTooltip" class="hover-tooltip" role="tooltip" hidden></div>
     <div id="exportToast" class="export-toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="app.js?v=kb-paper-20260708e"></script>
+    <script src="app.js?v=cm-accounting-20261217"></script>
   </body>
 </html>
