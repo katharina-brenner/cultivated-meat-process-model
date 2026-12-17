@@ -222,3 +222,14 @@ test("all download formats keep custom-case warnings and select the correct unit
   assert.match(app.completeHtmlReport(), expected);
   assert.equal(app.dataForExport("stream-s-broth").stream.properties.biomass_kg, 3980);
 });
+
+test("the dashboard total and the two cooling components have distinct labels", () => {
+  const app = loadCalculator();
+  const total = app.plantInsights(app.current).find(item => item.key === "utilities");
+  assert.equal(total.label, "Cooling equivalent at 5 K");
+  assert.equal(total.value, "180.1 t");
+  const rail = app.document.getElementById("utilityRail").innerHTML;
+  assert.match(rail, /Sterilization cooling equiv\. \(5 K\)/);
+  assert.match(rail, /Storage \+ DSP cooling equiv\. \(5 K\)/);
+  assert.doesNotMatch(rail, /<span>Cooling equivalent at 5 K<\/span>/);
+});

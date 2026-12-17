@@ -1081,8 +1081,8 @@ function plantInsights(sim) {
     },
     {
       key: "utilities",
-      label: "Cooling equivalent",
-      value: `${fmt(utilityWaterKg / 1000, 1)} t at ΔT 5 K`,
+      label: "Cooling equivalent at 5 K",
+      value: `${fmt(utilityWaterKg / 1000, 1)} t`,
       detail: `${fmt(sim.utility.estimatedSteamKg, 1)} kg steam estimate`,
       status: "watch",
     },
@@ -1143,8 +1143,8 @@ function currentPhaseLabel(sim, currentTime) {
 function renderUtilityRail(sim) {
   const items = [
     ["Est. steam", fmtKg(sim.utility.estimatedSteamKg)],
-    ["Cooling equivalent at 5 K", fmtKg(sim.utility.estimatedCoolingWaterKg)],
-    ["Chilled equivalent at 5 K", fmtKg(sim.utility.estimatedChilledWaterKg)],
+    ["Sterilization cooling equiv. (5 K)", fmtKg(sim.utility.estimatedCoolingWaterKg)],
+    ["Storage + DSP cooling equiv. (5 K)", fmtKg(sim.utility.estimatedChilledWaterKg)],
     ["Warming excluded", `${fmt(sim.energy.excludedMediumWarmingKwh, 1)} kWh`],
   ];
   utilityRail.innerHTML = items.map(([label, value]) => `
