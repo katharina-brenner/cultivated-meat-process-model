@@ -60,7 +60,9 @@ export interface MassBalance {
   equipment_tag: string
   inputs: Record<string, number>
   outputs: Record<string, number>
-  closure: Record<string, number>
+  closure: Record<string, number | null>
+  residual_kg: number | null
+  basis: string
 }
 
 export interface FactoryModel {
@@ -82,27 +84,30 @@ export interface ImpactSummary {
   scenario: string
   batch: { duration_h: number; duration_days: number; product_kg: number }
   energy: {
-    electricity_kWh_per_batch: number
-    electricity_kWh_per_kg_product: number
-    media_prep_kWh: number
-    cell_expansion_kWh: number
-    dsp_kWh: number
+    electricity_kWh_per_batch: number | null
+    media_storage_cooling_kWh: number
+    standalone_str_expansion_kWh: number
   }
   materials: {
     raw_materials: RawMaterial[]
     total_media_kg_per_batch: number
     cip_per_batch: Record<string, number>
-    water_consumptive_kg_per_batch: number
+    medium_and_cip_rinse_water_kg_per_batch: number
   }
   co2: {
-    total_kg_per_batch: number
-    total_kg_per_kg_product: number
-    electricity_kg: number
-    steam_kg: number
+    total_kg_per_batch: number | null
+    steam_supply_estimate_kg: number
     aeration_supply_kg: number
-    metabolic_est_kg: number
+    modeled_production_co2_kg: number | null
+    assumptions: { steam_emission_factor_kgCO2_per_kg: number }
   }
-  by_stage: Array<Record<string, string | number>>
+  by_stage: Array<{
+    stage: string
+    medium_water_kg?: number
+    medium_inputs_kg?: number
+    cip_rinse_water_kg?: number
+    cip_solutions_kg?: number
+  }>
 }
 
 export type AppPage = 'factory' | 'impact' | 'guide'

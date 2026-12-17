@@ -16,7 +16,7 @@ def build_process_guide() -> dict[str, Any]:
     max_vcd = float(params["max_cell_density_cells_mL"])
     syn_air = brenner["utilities_per_batch"]["aeration"]["synthetic_air_kg"]
     cip_water = brenner["utilities_per_batch"]["cip"]["water_kg"]
-    depleted_t = brenner["outlet_streams"]["depleted_medium"]["mass_t_per_batch"]
+    depleted_kg = impact["waste_streams"]["depleted_medium"].get("modeled_mass_kg_per_batch")
 
     categories = [
         {
@@ -24,8 +24,8 @@ def build_process_guide() -> dict[str, Any]:
             "title": "Fundamentals",
             "icon": "◈",
             "questions": [
-                {"q": "What is cultivated meat (CM)?",
-                 "a": "Cultivated meat is produced by expanding animal cells ex vivo in controlled bioreactors. "
+                {"q": "What is cultured meat (CM)?",
+                 "a": "Cultured meat is produced by expanding animal cells ex vivo in controlled bioreactors. "
                  "This model describes unstructured cell biomass (ground-meat-like) without microcarriers, "
                  "differentiation, or tissue maturation — a realistic near-term target (Brenner et al. 2026)."},
                 {"q": "What does this factory produce?",
@@ -118,9 +118,10 @@ def build_process_guide() -> dict[str, Any]:
                  "a": "Cool HX-101 (37→25°C) → centrifuge DS-101 (35.64 kW) → waste filter DE-103 → "
                  "wash WSH-101 → extrude XD-101 (4°C) → fill FL-101 (1 kg + 10 g container). ~4.75 h."},
                 {"q": "What is harvest efficiency?",
-                 "a": "Centrifuge separates biomass from depleted medium. Most biomass (38.4%) in product stream S-151."},
+                 "a": "The reference centrifuge recovers 95% of the incoming biomass. Biomass is about 38.4% of the mass of product stream S-151."},
                 {"q": "What happens to depleted medium?",
-                 "a": f"Stream S-156: ~{depleted_t} t depleted medium — critical waste stream for sustainability."},
+                 "a": f"The Python model reports {depleted_kg:,.0f} kg of clarified depleted medium at S-156 after DE-103."
+                 if depleted_kg is not None else "S-156 is the outlet downstream of DE-103."},
                 {"q": "Are additives mixed during extrusion?",
                  "a": "Not in the baseline model — XD-101 is a compaction/cooling placeholder. Plant proteins/fat could be added later."},
             ],
@@ -148,16 +149,15 @@ def build_process_guide() -> dict[str, Any]:
             "title": "Energy & CO₂",
             "icon": "◬",
             "questions": [
-                {"q": "Electricity per batch?",
-                 "a": f"~{impact['energy']['electricity_kWh_per_batch']:,.0f} kWh/batch "
-                 f"({impact['energy']['electricity_kWh_per_kg_product']:.2f} kWh/kg): media "
-                 f"{impact['energy']['media_prep_kWh']:.0f} + expansion {impact['energy']['cell_expansion_kWh']:.0f} "
-                 f"+ DSP ~{impact['energy']['dsp_kWh']:.0f} kWh."},
-                {"q": "CO₂ footprint?",
-                 "a": f"Screening estimate ~{impact['co2']['total_kg_per_batch']:,.0f} kg CO₂/batch "
-                 f"({impact['co2']['total_kg_per_kg_product']:.3f} kg/kg product)."},
-                {"q": "Which stage uses the most energy?",
-                 "a": "Cell expansion (~85% of electricity) — 6 bioreactors × 120 h agitation and cooling, especially BR-102."},
+                {"q": "What energy data are available?",
+                 "a": f"The study reports {impact['energy']['media_storage_cooling_kWh']:,.2f} kWh for V-110 "
+                 "storage cooling in the main scenario and "
+                 f"{impact['energy']['standalone_str_expansion_kWh']:,.2f} kWh for the standalone STR expansion "
+                 "scenario. Total electricity for the main scenario is unavailable."},
+                {"q": "Is a CO₂ footprint available?",
+                 "a": "A full footprint is unavailable. The utility report lists an illustrative steam supply "
+                 "estimate, CO₂ delivered in synthetic air, and modeled CO₂ generation in the production reactor. "
+                 "These quantities have different accounting boundaries."},
                 {"q": "Can medium be recycled?",
                  "a": "Not in baseline model — paper discusses 50–90% recycling as critical for economics."},
             ],
@@ -185,16 +185,16 @@ def build_process_guide() -> dict[str, Any]:
             "icon": "◆",
             "questions": [
                 {"q": "What data is shown in the Digital Factory?",
-                 "a": "All equipment properties, all stream compositions, raw materials, phenomena, mass balances, "
-                 "energy/materials analysis, and this knowledge base — fully visible without clicking."},
+                 "a": "Reference equipment data, modeled stream compositions where available, raw materials, phenomena, "
+                 "selected balances, and reported resource quantities."},
                 {"q": "How to export all data?",
                  "a": "Export button → JSON with factory topology, simulation, impact data, and Brenner 2026 reference."},
                 {"q": "What is NOT in the model?",
                  "a": "Cell differentiation, tissue maturation, texture/sensory, fed-batch/perfusion, medium recycling, "
                  "full LCA, costs, regulatory aspects."},
                 {"q": "How are mass and energy balances closed?",
-                 "a": "Closure values >99% per unit — medium formation reaction, fermentation stoichiometry, "
-                 "CIP/utility streams from SuperPro reports."},
+                 "a": "Where independent inlet and outlet masses are available, the equipment view reports their ratio "
+                 "and the inlet-minus-outlet residual. Energy and elemental closure are unavailable."},
             ],
         },
     ]
