@@ -5,6 +5,11 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+from cm_process_model.units.seed_train import DEFAULT_EXPANSION_STAGES
+
+
+EXPANSION_ONLY_SCENARIOS = {"cell_expansion_standalone", "cell_expansion_variation"}
+
 
 UTILITY_DEMANDS_KG_PER_BATCH = {
     "main_90_10": {
@@ -72,6 +77,9 @@ SCENARIO_TIMING_H = {
     "local_scale": {
         "cooling_complete": 614.0,
         "process_complete": 616.50,
+    },
+    "cell_expansion_standalone": {
+        "cell_expansion_duration": 720.0,
     },
     "cell_expansion_variation": {
         "cell_expansion_duration": 600.0,
@@ -161,8 +169,24 @@ def scenario_timing(name: str) -> dict[str, float]:
     return dict(SCENARIO_TIMING_H.get(name, {}))
 
 
-def cip_templates() -> dict[str, Any]:
-    return deepcopy(CIP_TEMPLATES)
+def cip_templates(scenario: str = "main_90_10") -> dict[str, Any]:
+    templates = deepcopy(CIP_TEMPLATES)
+    if scenario == "local_scale":
+        templates["full"]["equipment"].remove("P-14/BR-102")
+        for equipment in ("P-22/XD-101", "P-23/FL-101"):
+            templates["reduced"]["equipment"].remove(equipment)
+    elif scenario in EXPANSION_ONLY_SCENARIOS:
+        if scenario == "cell_expansion_variation":
+            reactors = [f"P-{number}/BR-10{number}" for number in range(1, 6)]
+            omitted = []
+        else:
+            reactors = ["BR-101", "BR-102"]
+            omitted = ["SFR-101", "SFR-102", "RBS-101", "RBS-102"]
+        templates["full"]["equipment"] = reactors
+        templates["full"]["purge_after_cip_equipment"] = []
+        templates["reduced"]["equipment"] = []
+        templates["omitted"]["equipment"] = omitted
+    return templates
 
 
 def paper_exclusions_and_limitations() -> list[str]:
@@ -187,11 +211,13 @@ def apply_scenario(config: dict[str, Any], scenario: str) -> dict[str, Any]:
         adjusted["production_bioreactor"]["working_volume_L"] = 2_000
         adjusted["production_bioreactor"]["culture_duration_h"] = 120
         adjusted["production_bioreactor"]["outlet_stream_id"] = "S-124"
-        adjusted["production_bioreactor"]["outlet_composition_kg"] = {
-            "biomass": 199.0,
-            "depleted_medium": 1_593.0,
-            "impurities": 100.0,
-        }
+        seed_stages = adjusted["seed_train"].get("expansion_stages", DEFAULT_EXPANSION_STAGES)
+        adjusted["seed_train"]["expansion_stages"] = [
+            stage for stage in seed_stages if stage["vessel"] != "BR-101"
+        ]
+        adjusted["production_bioreactor"]["synthetic_air_kg_per_batch"] = (
+            scenario_utility_demands(scenario)["synthetic_air"]
+        )
         adjusted["production_bioreactor"]["stage"] = {
             "vessel": "BR-101",
             "type": "stirred_tank",
@@ -212,9 +238,15 @@ def apply_scenario(config: dict[str, Any], scenario: str) -> dict[str, Any]:
             "outlet_stream_id": "S-143",
             "outlet_temperature_C": 4.0,
         }
+        adjusted["washing"]["buffer_volume_L"] = (
+            float(adjusted["washing"].get("buffer_volume_L", 2_000.0)) * 0.1
+        )
+        adjusted["clarification"]["transfer_flow_L_h"] = 400.0
         adjusted["clarification"]["waste_filter_area_m2"] = 10
         adjusted["clarification"]["waste_filter_cartridges"] = 1
         adjusted["clarification"]["waste_storage_tank_volume_L"] = 1_440.23
+    elif scenario == "cell_expansion_standalone":
+        adjusted["production_bioreactor"]["outlet_stream_id"] = "S-107"
     elif scenario == "cell_expansion_variation":
         adjusted["seed_train"]["inoculum_volume_L"] = 0.2
         adjusted["seed_train"]["expansion_stages"] = [
@@ -255,6 +287,10 @@ def apply_scenario(config: dict[str, Any], scenario: str) -> dict[str, Any]:
                 "medium_inlet_L": 1_800.0,
             },
         ]
+        for stage in adjusted["seed_train"]["expansion_stages"]:
+            # Reference agitation estimate using Table 7 BR-101 kW per working L.
+            stage["power_kw"] = 0.97 * stage["working_volume_L"] / 2_000.0
+            stage["power_basis"] = "estimate scaled from Table 7 BR-101"
         adjusted["production_bioreactor"]["stage"] = {
             "vessel": "BR-105",
             "type": "stirred_tank",
@@ -270,4 +306,9 @@ def apply_scenario(config: dict[str, Any], scenario: str) -> dict[str, Any]:
         }
         adjusted["production_bioreactor"]["outlet_stream_id"] = "S-121"
 
+    if scenario in EXPANSION_ONLY_SCENARIOS:
+        adjusted["seed_train"]["standalone"] = True
+        adjusted["production_bioreactor"]["synthetic_air_kg_per_batch"] = (
+            scenario_utility_demands(scenario)["synthetic_air"]
+        )
     return adjusted

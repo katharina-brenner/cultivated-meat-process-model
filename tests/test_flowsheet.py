@@ -27,6 +27,8 @@ def test_flowsheet_simulation_runs(config: dict) -> None:
         "culture",
         "clarified",
         "depleted_medium",
+        "filter_captured_solids",
+        "filling_residual",
         "washed",
         "wash_waste",
         "extruded",

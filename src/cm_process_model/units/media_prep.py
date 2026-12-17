@@ -70,7 +70,9 @@ class MediaPrep(UnitOperation):
             self.config.get("medium_density_kg_L", 19_907.5903 / 20_000.0)
         )
         medium_mass_kg = self.batch_volume_L * medium_density_kg_L
-        water_kg = max(medium_mass_kg - total_solids_kg, 0.0)
+        if total_solids_kg > medium_mass_kg:
+            raise ValueError("Configured solute mass exceeds prepared medium mass.")
+        water_kg = medium_mass_kg - total_solids_kg
         sterile_fraction = float(self.config.get("sterile_filtration_fraction", 0.9))
         heat_fraction = 1.0 - sterile_fraction
         reference = STERILIZATION_REFERENCE.get(round(sterile_fraction, 1), {})
@@ -201,6 +203,7 @@ class MediaPrep(UnitOperation):
                     "pressure_bar": 1.013,
                 },
                 "cip_chemistry": {
+                    "basis": "scenario-wide utility reference",
                     "aws": cip_solution_composition(cip_kg["aws"], 0.005, "hno3"),
                     "cws": cip_solution_composition(cip_kg["cws"], 0.010, "naoh"),
                     "sws": cip_solution_composition(cip_kg["sws"], 0.010, "naclo"),

@@ -38,6 +38,8 @@ seed_train:
 
 production_bioreactor:
   working_volume_L: 20_000
+  reference_volume_L: 20_000  # basis for Table 4 and its rounded gas inventory
+  reference_broth_volume_L: 18_982.64  # Appendix A.1, DSP inlet
   runs_per_day: 0.0326
   culture_duration_h: 120
   peak_viable_cell_density: 5.0e7  # cells/mL
@@ -78,5 +80,6 @@ packaging:
   product_per_entity_kg: 1.0
   container_kg: 0.01
   packaging_loss: 0.0
+  reference_bulk_feed_kg: 2100.5555555555557  # baseline washed bulk before filling
   reported_product_entities_per_batch: 2091.69
   reported_packaged_mass_kg_per_batch: 2112.61
