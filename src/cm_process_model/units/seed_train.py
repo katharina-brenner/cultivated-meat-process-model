@@ -70,6 +70,9 @@ DEFAULT_EXPANSION_STAGES = [
 
 class SeedTrain(UnitOperation):
     def run(self, feed: Stream) -> Stream:
+        if feed.volume_L <= 0:
+            raise ValueError("Seed train feed volume must be positive (L).")
+
         stage_duration_h = float(self.config.get("stage_duration_h", 120.0))
         stages = self.config.get("expansion_stages", DEFAULT_EXPANSION_STAGES)
         stage_results = []

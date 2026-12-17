@@ -188,7 +188,9 @@
               <span>PFD plant view</span>
               <strong id="activeUnit">Media prep</strong>
             </div>
-            <canvas id="processCanvas" width="1600" height="760" aria-label="Process flow diagram with engineering equipment symbols"></canvas>
+            <div style="overflow-x: auto" tabindex="0" role="region" aria-label="Scrollable process flow diagram">
+              <canvas id="processCanvas" width="1600" height="760" style="min-width: 920px; min-height: 680px" aria-label="Process flow diagram with engineering equipment symbols"></canvas>
+            </div>
           </div>
 
           <div class="time-strip">
@@ -217,7 +219,7 @@
               <label><input type="checkbox" data-timeline-metric="medium" /> <span>Medium</span></label>
               <label><input type="checkbox" data-timeline-metric="oxygen" /> <span>O2</span></label>
               <label><input type="checkbox" data-timeline-metric="co2" /> <span>CO2</span></label>
-              <label><input type="checkbox" data-timeline-metric="utilityWater" /> <span>Cooling equivalent</span></label>
+              <label><input type="checkbox" data-timeline-metric="utilityWater" /> <span>Cooling equivalent at 5 K</span></label>
             </div>
             <canvas id="timelineCanvas" width="980" height="360" aria-label="Selectable process response curves over time"></canvas>
             <div id="timeBalanceStrip" class="time-balance-strip" aria-label="Process time balance"></div>

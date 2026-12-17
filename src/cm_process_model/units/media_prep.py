@@ -203,12 +203,12 @@ class MediaPrep(UnitOperation):
                     "pressure_bar": 1.013,
                 },
                 "cip_chemistry": {
-                    "basis": "scenario-wide utility reference",
+                    "basis": self.config.get("cip_basis", "scenario-wide utility reference"),
                     "aws": cip_solution_composition(cip_kg["aws"], 0.005, "hno3"),
                     "cws": cip_solution_composition(cip_kg["cws"], 0.010, "naoh"),
                     "sws": cip_solution_composition(cip_kg["sws"], 0.010, "naclo"),
                     "rinse_water_kg": cip_kg["water"],
-                },
+                } if cip_kg is not None else None,
                 "calculations": {
                     "medium_component_mass": "component_kg = concentration_g_L * batch_volume_L / 1000",
                     "sensible_heat": "Q_kWh = mass_kg * 4.184 kJ/kg/K * delta_T_K / 3600",

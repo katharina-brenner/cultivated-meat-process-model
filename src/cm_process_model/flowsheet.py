@@ -22,6 +22,7 @@ from cm_process_model.units.production_bioreactor import ProductionBioreactor
 from cm_process_model.units.seed_train import SeedTrain
 from cm_process_model.utilities import (
     EXPANSION_ONLY_SCENARIOS,
+    UTILITY_DEMANDS_KG_PER_BATCH,
     cip_templates,
     paper_exclusions_and_limitations,
     scenario_timing,
@@ -46,6 +47,11 @@ class Flowsheet:
         self.media_prep = MediaPrep({
             "cip_kg": self.utility_demands_kg_per_batch,
             **config["media_prep"],
+            "cip_basis": (
+                "scenario-wide utility reference"
+                if self.scenario in UTILITY_DEMANDS_KG_PER_BATCH
+                else "configured media preparation demand"
+            ),
         })
         self.seed_train = SeedTrain(config["seed_train"])
         self.production_bioreactor = ProductionBioreactor(
@@ -113,7 +119,9 @@ class Flowsheet:
         return results
 
     @property
-    def utility_demands_kg_per_batch(self) -> dict[str, float]:
+    def utility_demands_kg_per_batch(self) -> dict[str, float] | None:
+        if self.scenario not in UTILITY_DEMANDS_KG_PER_BATCH:
+            return None
         return scenario_utility_demands(self.scenario)
 
     @property
@@ -143,8 +151,10 @@ class Flowsheet:
             steps = [step for step in steps if step["id"] not in {"P-22/XD-101", "P-23/FL-101"}]
         return steps
 
-    def cip_report(self) -> dict[str, Any]:
+    def cip_report(self) -> dict[str, Any] | None:
         utilities = self.utility_demands_kg_per_batch
+        if utilities is None:
+            return None
         return {
             "templates": cip_templates(self.scenario),
             "aws": {
@@ -217,6 +227,7 @@ class Flowsheet:
             if self.flowsheet_config.get("include_local_cooling"):
                 energy_kwh["local_product_cooling"] = results["cooled_product"].metadata["cooling_kwh"]
         balance = mass_balance(input_streams, output_streams)
+        timing = self.timing_h
         return {
             "scenario": self.scenario,
             "process_steps": self.process_steps,
@@ -227,8 +238,8 @@ class Flowsheet:
             "outputs_kg": output_streams,
             "utility_demands_kg_per_batch": self.utility_demands_kg_per_batch,
             "cip_chemistry": self.cip_report(),
-            "timing_h": self.timing_h,
-            "timing_basis": "published scenario schedule",
+            "timing_h": timing,
+            "timing_basis": "published scenario schedule" if timing else None,
             "standalone_subprocess_models": self.standalone_subprocess_report(),
             "paper_scope": self.paper_scope_report(),
             "energy_kwh": energy_kwh,

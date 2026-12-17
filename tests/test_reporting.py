@@ -106,3 +106,39 @@ def test_downstream_metadata_and_map_use_distinct_stream_identifiers():
         assert streams[tag]["properties"]["mass_kg"] == pytest.approx(sum(streams[tag]["materials"].values()))
     assert "stream_id" not in sim["filling_residual"]["metadata"]
     assert "waste_stream" not in sim["packaged"]["metadata"]
+
+
+def test_impact_rejects_modified_reference_with_same_scenario():
+    from cm_process_model.brenner_data import load_brenner_reference
+
+    reference = load_brenner_reference()
+    reference["reference"]["product_mass_kg_per_batch"] = 999
+    with pytest.raises(ValueError, match="requires the published main 90:10 baseline"):
+        build_impact_summary(brenner=reference)
+
+
+@pytest.mark.parametrize("section", ["batch", "simulation"])
+def test_impact_rejects_modified_factory_with_same_scenario(section):
+    factory = build_plant_topology()
+    if section == "batch":
+        factory["batch"]["product_kg"] = 999
+    else:
+        factory["simulation"]["culture"]["metadata"]["carbon_dioxide_generated_kg"] = 999
+    with pytest.raises(ValueError, match="requires the published main 90:10 baseline"):
+        build_impact_summary(factory=factory)
+
+
+def test_api_responses_have_matching_schema_versions():
+    pytest.importorskip("fastapi")
+    from cm_process_model.api import app
+
+    from fastapi.routing import APIRoute
+
+    routes = {route.path: route.endpoint for route in app.routes if isinstance(route, APIRoute)}
+    export = json.loads(routes["/api/export"]().body)
+    assert export["export_version"] == "2.0"
+    for resource in ("factory", "impact"):
+        response = routes[f"/api/{resource}"]()
+        assert response["schema_version"] == "2.0"
+        assert response == routes[f"/api/v2/{resource}"]()
+        assert json.loads(json.dumps(response)) == export[resource]

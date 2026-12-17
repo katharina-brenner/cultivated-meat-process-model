@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from cm_process_model.brenner_data import load_brenner_reference
-from cm_process_model.plant_topology import REFERENCE_SCENARIO, build_plant_topology
+from cm_process_model.plant_topology import build_plant_topology
+from cm_process_model.report_schema import REPORT_SCHEMA_VERSION
 
 
 def _co2_from_synthetic_air(air_kg: float, co2_mol_percent: float) -> float:
@@ -23,17 +24,20 @@ def build_impact_summary(
 ) -> dict[str, Any]:
     """Summarize the 90:10 reference using its matched baseline factory data.
 
-    Pass a factory from build_plant_topology to reuse its baseline simulation.
+    A supplied reference or factory must match the bundled baseline data.
     Use the flowsheet accounting report for custom or alternate scenarios.
     """
-    ref = brenner or load_brenner_reference()
-    plant = build_plant_topology() if factory is None else factory
+    reference = load_brenner_reference()
+    if brenner is not None and brenner != reference:
+        raise ValueError("The impact summary requires the published main 90:10 baseline reference.")
+    baseline_factory = build_plant_topology()
+    if factory is not None and factory != baseline_factory:
+        raise ValueError("The impact summary requires the published main 90:10 baseline factory.")
+    return _summarize_baseline(reference, baseline_factory)
+
+
+def _summarize_baseline(ref: dict[str, Any], plant: dict[str, Any]) -> dict[str, Any]:
     meta = ref["reference"]
-    if (
-        plant.get("plant", {}).get("scenario") != REFERENCE_SCENARIO
-        or plant.get("batch", {}).get("scenario") != meta["scenario"]
-    ):
-        raise ValueError("The impact summary requires the published main 90:10 baseline.")
     utils = ref["utilities_per_batch"]
     energy = ref["energy_per_batch"]
     footprint = ref["footprint_assumptions"]
@@ -63,6 +67,7 @@ def build_impact_summary(
         )
 
     return {
+        "schema_version": REPORT_SCHEMA_VERSION,
         "reference": meta,
         "citation": meta["citation"],
         "doi": meta["doi"],
@@ -108,9 +113,9 @@ def build_impact_summary(
 
 def build_export_bundle() -> dict[str, Any]:
     factory = build_plant_topology()
-    impact = build_impact_summary(factory=factory)
+    impact = _summarize_baseline(load_brenner_reference(), factory)
     return {
-        "export_version": "2.0",
+        "export_version": REPORT_SCHEMA_VERSION,
         "generated_from": "cm-process-model",
         "reference": impact["reference"],
         "factory": factory,

@@ -121,15 +121,15 @@ function EquipmentBlock({
         <>
           <h4 className="detail-block__subtitle">Mass balance</h4>
           <div className="balance-inline">
-            <p>{balance.basis}</p>
+            {balance.basis && <p>{balance.basis}</p>}
             {Object.keys(balance.inputs).length > 0 && (
               <div><strong>Inputs</strong> {Object.entries(balance.inputs).map(([k, v]) => `${k} ${fmtNum(v, 2)} kg`).join(' · ')}</div>
             )}
             {Object.keys(balance.outputs).length > 0 && (
               <div><strong>Outputs</strong> {Object.entries(balance.outputs).map(([k, v]) => `${k} ${fmtNum(v, 2)} kg`).join(' · ')}</div>
             )}
-            <div><strong>Closure</strong> {Object.entries(balance.closure).map(([k, v]) => `${k} ${v === null ? 'unavailable' : `${fmtNum(v, 2)}%`}`).join(' · ')}</div>
-            {balance.residual_kg !== null && (
+            <div><strong>Closure</strong> {Object.entries(balance.closure).map(([k, v]) => `${k} ${v == null ? 'unavailable' : `${fmtNum(v, 2)}%`}`).join(' · ')}</div>
+            {balance.residual_kg != null && (
               <div><strong>Mass residual (in − out)</strong> {fmtNum(balance.residual_kg, 2)} kg</div>
             )}
           </div>

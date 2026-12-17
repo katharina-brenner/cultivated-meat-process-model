@@ -9,6 +9,7 @@ from typing import Any
 from cm_process_model.brenner_data import load_brenner_reference
 from cm_process_model.calculations import mass_balance
 from cm_process_model.flowsheet import Flowsheet, load_config
+from cm_process_model.report_schema import REPORT_SCHEMA_VERSION
 from cm_process_model.streams import Stream
 
 
@@ -400,6 +401,7 @@ def build_plant_topology(config_path: str | Path | None = None) -> dict[str, Any
         )
 
     return {
+        "schema_version": REPORT_SCHEMA_VERSION,
         "plant": {**config.get("plant", {}), "reference": ref["citation"], "doi": ref["doi"]},
         "daily_product_kg": flowsheet.daily_product_kg,
         "batch": {

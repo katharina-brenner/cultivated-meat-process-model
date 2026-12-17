@@ -110,8 +110,8 @@ a reference timing allowance. Transfer durations are descriptive metadata.
 
 All browser presets run the full illustrative sequence. The 2,000 L preset
 uses the same nominal 616.26 h sequence as the equivalent manual settings.
-Decoding's local process ends at cooled bulk with a reported endpoint of
-616.50 h. Its STR variant ends after expansion. Both browser variants keep
+Decoding reports cooled bulk at 614 h and completion of the local waste-tank
+purge at 616.50 h. Its STR variant ends after expansion. Both browser variants keep
 the interactive model's initial cell count and the additional downstream
 steps. Use the Python flowsheet for the published scenario boundaries.
 
@@ -119,9 +119,10 @@ Browser export schema 2 separates `massBalance`, `modelScope`, `warnings`,
 `parameters`, `referenceUtilities` and live estimates. The data package
 distinguishes recovered, gross and packaged mass. The timeline uses
 `(stage, time_h)` as its key, including both sides of a stage transition.
-Chart counts use a log scale while exported counts are raw. The historical
-`cumulative_utility_water_kg` column now contains cooling equivalents allocated
-to the corresponding cooling duties. Reproduce earlier exports with the
+Chart counts use a log scale while exported counts are raw. The timeline column
+`cumulative_cooling_equivalent_5k_kg` replaces the historical
+`cumulative_utility_water_kg` field. It records the cumulative mass equivalent
+of cooling duties for a 5 K temperature rise. Reproduce earlier exports with the
 [previous calculator version](https://github.com/katharina-brenner/cultivated-meat-process-model/tree/c7767467683d3a161e457de8cfef12e707841910).
 
 ### What the app shows
@@ -230,7 +231,16 @@ remaining impurities. This is now in `metadata["sterile_filtration"]`.
 
 The metadata now includes paper sizing/timing references such as V-101/V-102
 tank volumes, filter cartridge counts, storage cooling time, cooling rate,
-heating/cooling duties, and storage pressure.
+heating/cooling duties, and storage pressure. Browser equipment entries
+identify their sizing source. The local scenario in section 3.2.1 of Decoding
+assigns two capacities to V-103. The browser labels the 14,402.33 L value
+as a 90:10 main-process reference. It makes no local V-103 sizing claim.
+
+The browser represents the medium additions from V-110 as one flow per
+active vessel. The sum of those additions and the initial inoculum volume
+equals the nominal working volume. Within each device ledger, biomass in
+broth and discarded buffer in wash waste are component properties. Adding
+those components to their respective parent streams would count them twice.
 
 ### Operation sequences
 
@@ -388,16 +398,26 @@ inoculum mass fall outside this ledger.
 leaves −7.41 kg, meaning listed outputs exceed listed inputs by 7.41 kg.
 The ledger preserves this discrepancy and the original reference quantities.
 `timing_h` is the published scenario schedule. `daily_product_kg` applies
-the configured batches per day to per-batch finished product.
+the configured batches per day to per-batch finished product. A custom scenario
+label can use the configured process simulation. Without a published match,
+the report returns null for reference utility demands, CIP chemistry, and
+timing basis, and an empty schedule.
 
 Python factory and impact views are restricted to the main 90:10 baseline.
-Use `Flowsheet` for other configurations. The version 2.0 API export
-reports mass balances where scoped inlet and
-outlet masses are available. Energy and elemental closure are unavailable.
+Use `Flowsheet` for other configurations. When supplied directly to
+`build_impact_summary()`, the reference and factory data must match the bundled
+baseline. The version 2.0 API export reports mass balances where scoped inlet
+and outlet masses are available. Energy and elemental closure are unavailable.
 The impact export gives individual published utilities, with 1,720.08 kWh
 labeled as a standalone cell-expansion value. Main-process electricity and
 total CO₂ footprint fields are null. The export lists the steam-supply
 estimate, CO₂ supplied with synthetic air, and modeled culture CO₂ separately.
+
+`/api/v2/factory` and `/api/v2/impact` return `schema_version: "2.0"`.
+The existing `/api/factory` and `/api/impact` URLs are aliases for the current
+schema. Their earlier responses have no schema version field. The React
+client accepts those responses and shows unavailable metrics when the
+older response omits a field.
 
 ### CIP chemistry
 

@@ -88,14 +88,21 @@ test("exports include inputs, cautions, matching columns and phase-consistent co
   assert.equal(pack.parameters.cellMassNg, 4);
   near(pack.massBalance.residualKg, 0);
   for (const m of pack.timelineVariableCatalog) assert.ok(m.exported_column in pack.timelineTable[0], m.key);
+  const metric = pack.timelineVariableCatalog.find(item => item.key === "utilityWater");
+  assert.equal(metric.exported_column, "cumulative_cooling_equivalent_5k_kg");
+  assert.match(metric.label, /5 K/);
+  const csv = app.toCsv(app.dataForExport("data-package"));
+  assert.match(csv, /cumulative_cooling_equivalent_5k_kg/);
+  assert.doesNotMatch(csv, /cumulative_utility_water_kg/);
+  assert.match(app.completeHtmlReport(), /Cooling equivalent at 5 K/);
   const points = sim.timeline;
   assert.equal(points[1].cells, 0);
   near(points.at(-1).energy, sim.energy.totalEnergyKwh);
-  near(points.at(-1).utilityWater, sim.utility.estimatedChilledWaterKg + sim.utility.estimatedCoolingWaterKg);
-  near(points[1].utilityWater, points.find(p => p.t === sim.finalStage.endTimeH).utilityWater);
+  near(points.at(-1).coolingEquivalent5KKg, sim.utility.estimatedChilledWaterKg + sim.utility.estimatedCoolingWaterKg);
+  near(points[1].coolingEquivalent5KKg, points.find(p => p.t === sim.finalStage.endTimeH).coolingEquivalent5KKg);
   for (let i = 1; i < points.length; i++) {
     assert.ok(points[i].t >= points[i-1].t);
-    assert.ok(points[i].utilityWater >= points[i-1].utilityWater - 1e-8);
+    assert.ok(points[i].coolingEquivalent5KKg >= points[i-1].coolingEquivalent5KKg - 1e-8);
   }
 });
 
@@ -117,6 +124,15 @@ for (const preset of ["main", "heat", "local", "str"]) {
         assert.equal(catalog.find(d => d.key === item[endpoint + "Key"])?.id, item[endpoint], item.key);
       }
     }
+    const feeds = streams.filter(item => item.fromKey === "v110");
+    assert.equal(feeds.length, stageDevices.length);
+    for (const [index, feed] of feeds.entries()) {
+      assert.equal(feed.toKey, stageDevices[index].key);
+      near(feed.properties.medium_added_L, sim.stages[index].mediumAdditionL);
+      assert.match(app.toCsv(app.dataForExport("plant")), new RegExp(feed.key));
+    }
+    const initialInoculumL = preset === "str" ? 0.2 : 0.002;
+    near(feeds.reduce((sum, feed) => sum + feed.properties.medium_added_L, 0), sim.params.finalVolumeL - initialInoculumL);
     const inoculum = streams.find((s) => s.title === "Production inoculum");
     assert.equal(inoculum.properties.cells, sim.finalStage.startCells, preset + " inoculum count");
     assert.equal(pfdNodes(sim).filter(n => ["seed", "production"].includes(n.phase)).map(n => n.id).join(","), sim.stages.map(s => s.id).join(","));
@@ -134,6 +150,14 @@ for (const preset of ["main", "heat", "local", "str"]) {
     assert.equal(diagramEdges.find((edge) => edge.from === "ds101" && edge.to === "de103").label, "S-147");
     assert.equal(diagramEdges.find((edge) => edge.from === "de103" && edge.to === "v103").label, "clarified");
     assert.equal(diagramEdges.find((edge) => edge.from === stageDevices.at(-2).key && edge.to === "br102").label, "inoculum");
+    assert.equal(diagramEdges.filter(edge => edge.from === "v110").length, feeds.length);
+    const externalEdges = [];
+    app.drawPfdExternalStreams(null, diagramNodes, sim, 1, (ctx, start, end, kind, label, scale, item) => {
+      externalEdges.push(item.key);
+    });
+    assert.deepEqual(externalEdges, Array.from(streams.filter(item => !item.fromKey || !item.toKey), item => item.key));
+    assert.ok(externalEdges.includes("s-captured"));
+    assert.ok(externalEdges.includes("s-filling-residual"));
     const byKey = Object.fromEntries(catalog.map(d => [d.key, d]));
     const streamByKey = Object.fromEntries(streams.map(s => [s.key, s]));
     assert.match(streamByKey["s-depleted"].title, /S-147/);
@@ -142,6 +166,34 @@ for (const preset of ["main", "heat", "local", "str"]) {
     assert.equal(streamByKey["s-liquid-out"].from, "V-103");
     assert.equal(byKey.v110.properties.mixed_inlet_C, sim.medium.mixedTemperatureC);
     assert.equal(byKey.xd101.properties.inlet_C, 10.8);
+    assert.equal(byKey.de101.properties.reference_filter_area_m2, preset === "heat" || preset === "local" ? 10 : 20);
+    assert.equal(byKey.de102.properties.reference_filter_area_m2, preset === "heat" || preset === "local" ? 10 : 20);
+    assert.equal(byKey.de103.properties.reference_filter_area_m2, preset === "local" ? 10 : 20);
+    for (const key of ["de101", "de102", "de103", "v103"]) {
+      assert.match(byKey[key].properties.sizing_reference, /Decoding.*§3\./);
+      assert.match(app.toCsv(app.dataForExport("device-" + key)), /sizing_reference/);
+    }
+    assert.equal(byKey.v103.properties.reference_storage_tank_volume_L, 14402.33);
+    assert.match(byKey.v103.properties.sizing_reference, /Scenario 1.*90:10/);
+    assert.match(byKey.st101.reactions.at(-1), /Table 8.*scenario/);
+    assert.doesNotMatch(byKey.st101.reactions.join(" "), /scaled paper/);
+    for (const [key, property, expected] of [
+      ["br102", "biomass_in_broth_kg", sim.reaction.biomassKg],
+      ["wsh101", "discarded_buffer_in_waste_kg", sim.downstream.discardedBufferKg],
+    ]) {
+      const equipment = app.dataForExport("device-" + key).equipment;
+      const balance = equipment.massBalance;
+      assert.equal(balance.outputs[property], undefined);
+      near(equipment.properties[property], expected);
+      near(sum(balance.inputs), sum(balance.outputs));
+      const pack = app.downloadDataPackage(sim);
+      for (const row of [pack.equipmentTable, pack.operationExplanations.equipment]) {
+        const exported = row.find(item => item.key === key);
+        near(sum(exported.mass_balance.inputs), sum(exported.mass_balance.outputs));
+        assert.equal(exported.mass_balance.outputs[property], undefined);
+        near(exported.properties[property], expected);
+      }
+    }
     assert.equal(byKey.de102.energy.chilled_water_kg, undefined);
     assert.equal(byKey.de102.massBalance.inputs.water_kg, undefined);
     assert.equal(byKey.pm103.properties.flow_L_h, sim.finalStage.transferOut.flowLh);

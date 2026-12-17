@@ -32,7 +32,7 @@ export function loadCalculator() {
   const api = vm.runInNewContext(source + `
     ({ controls, simulate, render, applyPreset, plantInsights, equations, downloadDataPackage,
        deviceCatalog, streamCatalog, pfdNodes, referenceComparisons, processStepCatalog,
-       activePfdNodeKey, drawPfdStreams, toCsv, toMarkdown, dataForExport, completeHtmlReport, detailHtmlReport, stepHtmlReport,
+       activePfdNodeKey, drawPfdStreams, drawPfdExternalStreams, toCsv, toMarkdown, dataForExport, completeHtmlReport, detailHtmlReport, stepHtmlReport,
        get current() { return simulation; } })
   `, { document, window, console });
   const defaults = Object.fromEntries(Object.entries(api.controls).map(([k, e]) => [k, e.defaultValue]));

@@ -61,11 +61,12 @@ export interface MassBalance {
   inputs: Record<string, number>
   outputs: Record<string, number>
   closure: Record<string, number | null>
-  residual_kg: number | null
-  basis: string
+  residual_kg?: number | null
+  basis?: string | null
 }
 
 export interface FactoryModel {
+  schema_version?: string
   plant: Record<string, string | number>
   daily_product_kg: number
   batch?: { duration_h: number; product_kg: number; scenario: string }
@@ -79,34 +80,37 @@ export interface FactoryModel {
 }
 
 export interface ImpactSummary {
+  schema_version?: string
   citation: string
   doi: string
   scenario: string
-  batch: { duration_h: number; duration_days: number; product_kg: number }
+  batch: { duration_h: number | null; duration_days: number | null; product_kg: number | null }
   energy: {
     electricity_kWh_per_batch: number | null
-    media_storage_cooling_kWh: number
-    standalone_str_expansion_kWh: number
+    media_storage_cooling_kWh?: number | null
+    media_prep_kWh?: number | null
+    standalone_str_expansion_kWh?: number | null
   }
   materials: {
     raw_materials: RawMaterial[]
     total_media_kg_per_batch: number
-    cip_per_batch: Record<string, number>
-    medium_and_cip_rinse_water_kg_per_batch: number
+    cip_per_batch: Record<string, number | null>
+    medium_and_cip_rinse_water_kg_per_batch?: number | null
   }
   co2: {
     total_kg_per_batch: number | null
-    steam_supply_estimate_kg: number
-    aeration_supply_kg: number
-    modeled_production_co2_kg: number | null
-    assumptions: { steam_emission_factor_kgCO2_per_kg: number }
+    steam_supply_estimate_kg?: number | null
+    steam_kg?: number | null
+    aeration_supply_kg: number | null
+    modeled_production_co2_kg?: number | null
+    assumptions: { steam_emission_factor_kgCO2_per_kg?: number | null } | null
   }
   by_stage: Array<{
     stage: string
-    medium_water_kg?: number
-    medium_inputs_kg?: number
-    cip_rinse_water_kg?: number
-    cip_solutions_kg?: number
+    medium_water_kg?: number | null
+    medium_inputs_kg?: number | null
+    cip_rinse_water_kg?: number | null
+    cip_solutions_kg?: number | null
   }>
 }
 
